@@ -913,8 +913,8 @@ function drawHUD() {
   /* 姿态仪 */
   g.save(); g.translate(cx, cy); g.rotate(-S.roll);
   var ph = S.pitch * 57.3 * 7.2;
-  g.strokeStyle = "rgba(125,211,252,.95)"; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(-w * 0.32, ph); g.lineTo(-26, ph); g.moveTo(26, ph); g.lineTo(w * 0.32, ph); g.stroke();
+  g.strokeStyle = "rgba(125,211,252,.55)"; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(-Math.min(190, w * 0.16), ph); g.lineTo(-26, ph); g.moveTo(26, ph); g.lineTo(Math.min(190, w * 0.16), ph); g.stroke();
   g.strokeStyle = "rgba(148,163,184,.45)"; g.lineWidth = 1; g.font = "600 10px system-ui"; g.textAlign = "center";
   for (var p2 = -20; p2 <= 20; p2 += 5) {
     if (p2 === 0) continue;
