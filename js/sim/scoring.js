@@ -1,0 +1,59 @@
+// HENG FLIGHT SIMULATOR — 飞行评分（规则公开，见游戏内说明与 README）
+// 基础分 100，按本次飞行真实记录扣分：
+// - 坠毁：直接判定失败，0 分。
+// - 接地垂直速度：≤1.0 m/s 不扣；1.0-2.0 每 0.1 扣 1 分（上限 10）；
+//   2.0-3.2 每 0.1 扣 2 分（上限再 24）；>3.2 重着陆固定扣 40。
+// - 跑道中心线偏差：≤5 m 不扣；每多 1 m 扣 0.8 分（上限 20）；
+//   偏出跑道（|偏差| > 跑道宽度/2）扣 25。
+// - 接地速度偏差：|接地速度 - Vref| ≤ 10 kt 不扣；每多 1 kt 扣 0.5 分（上限 15）。
+// - 失速事件：每次扣 5 分（上限 15）。超速（超过 VNE）：扣 10 分。
+// - 机腹着陆（未放起落架）：扣 30 分。重着陆损伤：扣 15 分（与接地速度扣分可叠加）。
+// - 未完成着陆（未接地或未停稳）：最高 40 分。
+export function scoreFlight(st, stopped) {
+  const s = st.stats;
+  const items = [];
+  if (st.crashed) {
+    return { score: 0, grade: '坠毁', success: false, items: [{ label: '坠毁', delta: -100, note: st.crashReason }] };
+  }
+  let score = 100;
+  const td = s.touchdown;
+  if (!td || !stopped) {
+    return { score: Math.min(40, Math.round(score * 0.4)), grade: '未完成', success: false, items: [{ label: '未完成完整着陆流程', delta: 0, note: '未接地或未停稳即结束' }] };
+  }
+  const sink = td.sinkMs;
+  let sinkPenalty = 0;
+  if (sink <= 1.0) sinkPenalty = 0;
+  else if (sink <= 2.0) sinkPenalty = Math.min(10, (sink - 1.0) * 10);
+  else if (sink <= 3.2) sinkPenalty = 10 + Math.min(24, (sink - 2.0) * 20);
+  else sinkPenalty = 40;
+  if (sinkPenalty > 0) items.push({ label: `接地垂直速度 ${sink.toFixed(1)} m/s`, delta: -Math.round(sinkPenalty) });
+  score -= sinkPenalty;
+
+  const halfW = st.rwy.widthM / 2;
+  const dev = Math.abs(td.latDevM);
+  let devPenalty = 0;
+  if (dev > halfW) devPenalty = 25;
+  else if (dev > 5) devPenalty = Math.min(20, (dev - 5) * 0.8);
+  if (devPenalty > 0) items.push({ label: `中心线偏差 ${dev.toFixed(0)} m`, delta: -Math.round(devPenalty) });
+  score -= devPenalty;
+
+  const spdDev = Math.abs(td.speedKt - st.ac.vrefKt);
+  let spdPenalty = 0;
+  if (spdDev > 10) spdPenalty = Math.min(15, (spdDev - 10) * 0.5);
+  if (spdPenalty > 0) items.push({ label: `接地速度 ${td.speedKt.toFixed(0)} kt（参考 ${st.ac.vrefKt} kt）`, delta: -Math.round(spdPenalty) });
+  score -= spdPenalty;
+
+  if (s.stallEvents > 0) {
+    const p = Math.min(15, s.stallEvents * 5);
+    items.push({ label: `失速事件 ${s.stallEvents} 次`, delta: -p });
+    score -= p;
+  }
+  if (s.overspeed) { items.push({ label: '飞行中超过最大速度 (VNE)', delta: -10 }); score -= 10; }
+  if (st.gearUpLanding) { items.push({ label: '未放起落架着陆', delta: -30 }); score -= 30; }
+  if (st.damaged) { items.push({ label: '飞机损伤（重着陆）', delta: -15 }); score -= 15; }
+
+  score = Math.max(0, Math.round(score));
+  const grade = score >= 90 ? '优秀' : score >= 75 ? '良好' : score >= 60 ? '合格' : '需加强';
+  if (items.length === 0) items.push({ label: '全程无扣分项', delta: 0 });
+  return { score, grade, success: true, items };
+}

@@ -1,163 +1,177 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>HENG FLIGHT SIMULATOR · 浏览器飞行模拟器</title>
-<meta name="description" content="HENG FLIGHT SIMULATOR —— 独立浏览器飞行模拟器：真实地形卫星影像、六自由度飞行力学、可操作仪表与自动驾驶。">
-<style>
-:root{--bg:#05080f;--line:#1e293b;--txt:#e2e8f0;--dim:#94a3b8;--acc:#38bdf8;--gold:#fbbf24;}
-*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
-body{background:var(--bg);color:var(--txt);font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;line-height:1.65;-webkit-font-smoothing:antialiased;}
-.wrap{max-width:1040px;margin:0 auto;padding:0 20px;}
-header{position:sticky;top:0;z-index:20;background:rgba(5,8,15,.84);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);}
-.hd{display:flex;align-items:center;justify-content:space-between;height:60px;}
-.brand{display:flex;align-items:center;gap:9px;font-weight:900;letter-spacing:.5px;font-size:15px;}
-.brand i{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--acc),#0ea5e9);color:#04222f;font-style:normal;font-size:13px;font-weight:900;}
-.brand small{display:block;font-size:9px;letter-spacing:1.5px;color:var(--dim);font-weight:600;}
-nav{display:flex;gap:16px;font-size:12.5px;}
-nav a{color:var(--dim);text-decoration:none;}
-nav a:hover{color:var(--acc);}
-.hero{position:relative;overflow:hidden;padding:60px 0 44px;border-bottom:1px solid var(--line);}
-.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(1000px 400px at 15% -10%,rgba(56,189,248,.16),transparent 60%),radial-gradient(760px 420px at 92% 10%,rgba(251,191,36,.10),transparent 62%);pointer-events:none;}
-.tag{display:inline-flex;gap:8px;align-items:center;padding:5px 11px;border:1px solid rgba(56,189,248,.35);border-radius:999px;font-size:10.5px;color:var(--acc);letter-spacing:.6px;position:relative;}
-.tag b{color:var(--gold);}
-h1{font-size:clamp(26px,5.2vw,42px);line-height:1.16;letter-spacing:-.5px;margin:18px 0 12px;position:relative;}
-h1 span{background:linear-gradient(100deg,#7dd3fc,#38bdf8 45%,#fbbf24);-webkit-background-clip:text;background-clip:text;color:transparent;}
-.lead{color:var(--dim);font-size:13.5px;max-width:680px;position:relative;}
-.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px;position:relative;}
-.btn{display:inline-flex;align-items:center;gap:8px;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:800;font-size:14px;}
-.pri{background:linear-gradient(135deg,var(--gold),#f59e0b);color:#1a1206;box-shadow:0 12px 30px rgba(251,191,36,.22);}
-.sec{border:1px solid var(--line);color:var(--txt);background:rgba(15,23,42,.6);}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:34px;position:relative;}
-.fact{padding:14px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(160deg,#0b1526,#0e1a2e);}
-.fact b{display:block;font-size:18px;color:#fde68a;font-weight:900;letter-spacing:.4px;}
-.fact span{font-size:11px;color:var(--dim);}
-section{padding:44px 0;border-bottom:1px solid var(--line);}
-h2{font-size:17px;letter-spacing:.4px;margin-bottom:6px;}
-h2 em{color:var(--acc);font-style:normal;font-size:11px;letter-spacing:1.4px;display:block;margin-bottom:5px;font-weight:700;}
-.sec-note{color:var(--dim);font-size:12.5px;margin-bottom:20px;max-width:760px;}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(248px,1fr));gap:13px;}
-.card{border:1px solid var(--line);border-radius:13px;padding:15px;background:linear-gradient(160deg,#0a1322,#0d1a2d);}
-.card h3{font-size:13.5px;margin-bottom:7px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
-.card p{font-size:12px;color:var(--dim);}
-.card ul{margin:8px 0 0;padding-left:15px;font-size:11.5px;color:#b6c2d4;}
-.card ul li{margin:3px 0;}
-.badge{font-size:9.5px;font-weight:800;padding:2px 7px;border-radius:6px;letter-spacing:.5px;}
-.b-ok{background:rgba(52,211,153,.16);color:#34d399;border:1px solid rgba(52,211,153,.35);}
-.b-wip{background:rgba(251,191,36,.14);color:var(--gold);border:1px solid rgba(251,191,36,.35);}
-.b-blk{background:rgba(248,113,113,.14);color:#fb7185;border:1px solid rgba(248,113,113,.35);}
-table{width:100%;border-collapse:collapse;font-size:11.8px;}
-th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top;}
-th{color:var(--dim);font-weight:700;font-size:11px;}
-td code{font-size:11px;color:#7dd3fc;background:rgba(56,189,248,.08);padding:1px 5px;border-radius:4px;}
-.phase{display:flex;flex-direction:column;gap:8px;}
-.ph{display:flex;gap:12px;align-items:flex-start;padding:11px 14px;border:1px solid var(--line);border-radius:11px;background:rgba(11,21,38,.6);}
-.ph b{width:62px;flex:0 0 auto;font-size:11px;color:var(--acc);}
-.ph p{font-size:12px;color:var(--dim);flex:1;}
-footer{padding:32px 0 46px;font-size:11.5px;color:#64748b;}
-footer p{margin:4px 0;}
-footer a{color:#7dd3fc;text-decoration:none;}
-@media (max-width:560px){nav{display:none;}.hero{padding:42px 0 32px;}.facts{grid-template-columns:repeat(2,1fr);}}
-</style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>HENG FLIGHT SIMULATOR · 珩の全球飞行模拟器</title>
+<meta name="description" content="移动端优先的 3D 飞行模拟器：真实飞行动力学、起飞—巡航—着陆完整闭环。">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✈️</text></svg>">
 </head>
 <body>
-<header><div class="wrap hd">
-  <div class="brand"><i>HF</i><div>HENG FLIGHT SIMULATOR<small>BROWSER FLIGHT SIM · v0.1.0</small></div></div>
-  <nav><a href="#status">项目状态</a><a href="#core">已实现</a><a href="#open">开源审查</a><a href="#plan">路线</a><a href="sim/">进入模拟器 →</a></nav>
-</div></header>
+<div id="app">
 
-<div class="hero"><div class="wrap">
-  <div class="tag">独立项目 · 2026-12-07 · 阶段一/二交付</div>
-  <h1>HENG FLIGHT<br><span>浏览器飞行模拟器</span></h1>
-  <p class="lead">真实地形与卫星影像、六自由度飞行动力学、可操作仪表与自动驾驶、可保存的航班记录。目标是对标 Real Flight Simulator 的手机飞行体验——这里记录每一步真实做到哪里，没做到的也一并写清楚。</p>
-  <div class="cta">
-    <a class="btn pri" href="sim/">▶ 进入模拟器（揭阳潮汕 ZGOW）</a>
-    <a class="btn sec" href="#status">查看完成度</a>
-  </div>
-  <div class="facts">
-    <div class="fact"><b>117 km</b><span>真实 DEM 高程 + 卫星影像边长</span></div>
-    <div class="fact"><b>6-DOF</b><span>力与力矩积分的飞行力学</span></div>
-    <div class="fact"><b>240 Hz</b><span>物理子步，与渲染解耦</span></div>
-    <div class="fact"><b>0 外购资产</b><span>飞机模型程序生成，无授权风险</span></div>
-  </div>
-</div></div>
-
-<section id="status"><div class="wrap">
-  <h2><em>PROJECT STATUS</em>项目状态（如实标注）</h2>
-  <p class="sec-note">阶段一（源代码审查 + 技术验证）与阶段二（独立站点 + 基础飞行场景 + 本机飞行物理）已实际完成并部署；其余阶段按任务书顺序推进，沙箱缺 emsdk/服务器等硬限制单独标注，不伪造。</p>
-  <div class="grid">
-    <div class="card"><h3>飞行与场景 <span class="badge b-ok">已交付</span></h3>
-      <ul>
-        <li>六自由度力学：升力/阻力/侧力/推力/重力 + 三轴力矩 + 惯量耦合积分</li>
-        <li>失速、地面效应、侧风、燃油消耗、重量变化</li>
-        <li>真实 DEM（Mapzen Terrarium）+ Esri 卫星影像，机场周边 z14 高清层</li>
-        <li>跑道 04/22（3200 m × 45 m）、滑跑、抬轮、接地判定与着陆评分</li>
-      </ul>
-    </div>
-    <div class="card"><h3>仪表与自动化 <span class="badge b-ok">已交付</span></h3>
-      <ul>
-        <li>IAS / TAS / GS / ALT / AGL / VS / HDG / ATT / N1 / 燃油 / 总重</li>
-        <li>自动驾驶：HDG 保持、ALT 保持、VS 方式、自动油门（真实驱动舵面）</li>
-        <li>2D 座舱覆盖层 + 追尾/座舱/俯视三视角</li>
-        <li>航班记录：起飞/落地时间、距离、燃油、着陆评分写入本地存储</li>
-      </ul>
-    </div>
-    <div class="card"><h3>还没做（明确列出） <span class="badge b-blk">待办</span></h3>
-      <ul>
-        <li>JSBSim WASM：沙箱无 emsdk，无法编译；已留 FDM 适配接口</li>
-        <li>全球地景：仅烘焙潮汕区域；提供 <code>tools/bake.py</code> 可换 bbox 重烘</li>
-        <li>3D 驾驶舱内构、多机型、航空公司经营、多人联网、账号服务端</li>
-        <li>天气粒子（雷暴/雨）、昼夜光照的完整实现</li>
-      </ul>
+  <!-- 加载/错误覆盖层 -->
+  <div id="loading" class="overlay hidden">
+    <div class="load-box">
+      <div class="logo-mark">✈</div>
+      <div class="load-title">HENG FLIGHT SIMULATOR</div>
+      <div class="load-bar"><div id="loadFill"></div></div>
+      <div id="loadText">正在初始化…</div>
+      <div id="loadError" class="load-error hidden"></div>
+      <button id="loadBack" class="btn hidden">返回主菜单</button>
     </div>
   </div>
-</div></section>
 
-<section id="core"><div class="wrap">
-  <h2><em>WHAT'S REAL</em>这一版实际实现了什么</h2>
-  <p class="sec-note">以下每一条都对应代码与自动化测试，不是界面占位。</p>
-  <div class="grid">
-    <div class="card"><h3>飞行动力学</h3><p>状态量为位置、世界速度、姿态角与机体角速度；每步计算 α、β、动压，再由 <code>Cmα / Cmδe / Clβ / Cnβ</code> 等系数产生力矩，用惯量矩阵积分 p/q/r，再合成欧拉角。不是“按键改角度”的动画。</p></div>
-    <div class="card"><h3>自动驾驶</h3><p>HDG：航向误差→目标坡度→副翼 PD；ALT：高度误差→目标俯仰→升降舵 PD；VS 直接给升降率目标；自动油门用 IAS 误差闭环 N1。全部落到舵面偏度，能真把飞机飞回去。</p></div>
-    <div class="card"><h3>地景数据</h3><p>Mapzen Terrarium 瓦片解码为米制高程（289×289 网格），Esri World Imagery 拼成 2048² 底图 + 机场 16 km 的 z14 层，全部烘焙进 JSON，无运行时外部请求。</p></div>
-    <div class="card"><h3>手机操作</h3><p>横屏全屏、触摸摇杆（含中位死区）、油门条、方向舵、襟翼/起落架/扰流板/刹车/发动机按钮、画质切换与帧率自适应。</p></div>
-  </div>
-</div></section>
+  <!-- 主菜单 -->
+  <section id="menu" class="screen">
+    <header class="menu-head">
+      <div class="logo-mark big">✈</div>
+      <h1>HENG FLIGHT SIMULATOR</h1>
+      <p class="subtitle">珩の全球飞行模拟器</p>
+      <p class="version">版本 HFS V1.0 · build 2026-12-07</p>
+    </header>
+    <nav class="menu-grid">
+      <button class="btn primary big-btn" id="btnQuick">▶ 快速开始</button>
+      <button class="btn big-btn" id="btnCustom">🛫 自定义飞行</button>
+      <button class="btn big-btn" id="btnHangar">🛩 飞机库</button>
+      <button class="btn big-btn" id="btnAirports">🌍 机场选择</button>
+      <button class="btn big-btn" id="btnRecords">📋 飞行记录</button>
+      <button class="btn big-btn" id="btnSettings">⚙ 设置</button>
+      <button class="btn big-btn" id="btnHelp">❓ 操作说明</button>
+    </nav>
+    <p class="menu-tip">建议横屏使用 · 支持安卓触控与桌面键盘</p>
+  </section>
 
-<section id="open"><div class="wrap">
-  <h2><em>SOURCE AUDIT</em>指定开源仓库审查结果</h2>
-  <p class="sec-note">审查方式为 GitHub API + 仓库内 LICENSE/NOTICE 文件；结论直接决定“能不能用、怎么用”。</p>
-  <table>
-    <thead><tr><th>仓库</th><th>星标</th><th>语言</th><th>许可证</th><th>审查结论</th></tr></thead>
-    <tbody>
-      <tr><td><code>0SFS/fly</code></td><td>0</td><td>TypeScript</td><td>AGPL-3.0</td><td>仓库自述为 “migration staging，publication gates pending”，实际是未完成迁移仓；AGPL 会传染整个产品，且资产单独授权不明确 → <b>不复用</b></td></tr>
-      <tr><td><code>0SFS/*</code>（约 40+ 子仓）</td><td>0</td><td>TS/Python</td><td>AGPL-3.0</td><td>模块化拆分（aircraft/controls/autopilot/C172），资产许可声明“逐项核实” → 仅作架构参考，不复用代码</td></tr>
-      <tr><td><code>JSBSim-Team/jsbsim</code></td><td>2382</td><td>C++</td><td>LGPL-2.1</td><td>动力学内核首选；LGPL 允许动态链接分发，需提供源码获取途径。当前沙箱无 emsdk，<b>无法产出 WASM</b> → 阶段三接入</td></tr>
-      <tr><td><code>vinny-palumbo/FlightSim</code>（Aeronaut）</td><td>1</td><td>JavaScript</td><td>MIT（仓库 LICENSE.md）</td><td>Three.js + JSBSim WASM + Google 3D Tiles 的可行参考；Google Tiles 受 API 政策约束，需 Key，只能作可选增强</td></tr>
-      <tr><td><code>webgl-games/flight-sim</code></td><td>2</td><td>TypeScript</td><td>MIT</td><td>Next.js + Three.js 玩法框架（环形/降落挑战、排行榜）可参考 UI 思路</td></tr>
-      <tr><td><code>CesiumGS/cesium</code></td><td>16023</td><td>JavaScript</td><td>Apache-2.0</td><td>全球球体/地形流式加载的标准方案，作为阶段四地景基座候选</td></tr>
-    </tbody>
-  </table>
-  <p class="sec-note" style="margin-top:14px">结论：<b>不复用 AGPL 代码、不外购飞机模型/贴图/音效</b>。本版飞机几何与仪表全部程序生成，代码为本项目自有；地景为公开数据源并保留署名（见页脚），符合“保留版权信息、逐项核许可”的要求。</p>
-</div></section>
+  <!-- 自定义飞行 -->
+  <section id="panel-custom" class="screen panel hidden">
+    <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>自定义飞行</h2></header>
+    <div class="panel-body">
+      <h3>飞机</h3><div id="selAircraft" class="card-row"></div>
+      <h3>机场</h3><div id="selAirport" class="card-row"></div>
+      <h3>跑道</h3><div id="selRunway" class="card-row"></div>
+      <h3>天气</h3><div id="selWeather" class="card-row"></div>
+      <h3>时间</h3><div id="selTime" class="card-row"></div>
+      <div class="slider-row">
+        <label>风向（来向）<span id="windDirVal"></span></label>
+        <input type="range" id="windDir" min="0" max="359" value="23">
+      </div>
+      <div class="slider-row">
+        <label>初始燃油 <span id="fuelVal"></span></label>
+        <input type="range" id="fuelFrac" min="15" max="100" value="60">
+      </div>
+      <button class="btn primary big-btn" id="btnStartCustom">进入飞行 →</button>
+    </div>
+  </section>
 
-<section id="plan"><div class="wrap">
-  <h2><em>ROADMAP</em>阶段推进</h2>
-  <div class="phase">
-    <div class="ph"><b>阶段一</b><p>源代码审查与技术验证 — <b style="color:#34d399">已完成</b>（仓库/许可证/依赖结论见上表）</p></div>
-    <div class="ph"><b>阶段二</b><p>独立网站 + 基础飞行场景 — <b style="color:#34d399">已完成</b>（本页 + <code>/sim/</code>，可起飞降落）</p></div>
-    <div class="ph"><b>阶段三</b><p>飞行物理与驾驶舱 — <b style="color:#fbbf24">进行中</b>：6-DOF 与仪表已交付；JSBSim WASM 待可编译环境，3D 座舱内构待建模</p></div>
-    <div class="ph"><b>阶段四</b><p>全球场景与机场 — 待办：Cesium/3D Tiles 选型 + 多机场烘焙流水线（<code>tools/bake.py</code> 已支持换 bbox）</p></div>
-    <div class="ph"><b>阶段五～十</b><p>航班导航、天气与机型扩展、经营系统、多人联网、安卓深度优化、安全审计 — 按顺序推进，服务端能力需外部主机</p></div>
-  </div>
-</div></section>
+  <!-- 飞机库 -->
+  <section id="panel-hangar" class="screen panel hidden">
+    <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>飞机库</h2></header>
+    <div class="panel-body">
+      <div id="hangarList" class="card-row"></div>
+      <div class="preview-wrap">
+        <canvas id="hangarCanvas" width="640" height="360"></canvas>
+        <p class="preview-tip">拖动可旋转观察</p>
+      </div>
+      <div id="hangarSpecs" class="spec-table"></div>
+    </div>
+  </section>
 
-<footer><div class="wrap">
-  <p><b>HENG FLIGHT SIMULATOR</b> · 独立项目，不改动 xiaoheng478.github.io</p>
-  <p>高程：Mapzen Terrarium（基于 SRTM 等公开 DEM）· 影像：Esri World Imagery · 机场数据：ZGOW 公开资料</p>
-  <p>飞行力学与渲染为本项目自有实现；不含任何第三方飞机模型、贴图或音效资产。</p>
-  <p><a href="https://github.com/xiaoheng478/heng-flight-simulator">GitHub 仓库</a> · <a href="sim/">进入模拟器</a></p>
-</div></footer>
+  <!-- 设置 -->
+  <section id="panel-settings" class="screen panel hidden">
+    <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>设置</h2></header>
+    <div class="panel-body">
+      <h3>画质</h3>
+      <div class="card-row" id="selQuality">
+        <button class="btn chip" data-q="low">低（流畅）</button>
+        <button class="btn chip" data-q="medium">中（均衡）</button>
+        <button class="btn chip" data-q="high">高（精细）</button>
+      </div>
+      <p class="note">画质实际控制渲染分辨率、阴影与场景细节密度。</p>
+      <div class="slider-row">
+        <label>操控灵敏度 <span id="sensVal"></span></label>
+        <input type="range" id="sens" min="50" max="180" value="100">
+      </div>
+      <label class="check-row"><input type="checkbox" id="chkGauges" checked> 显示仪表组</label>
+    </div>
+  </section>
+
+  <!-- 飞行记录 -->
+  <section id="panel-records" class="screen panel hidden">
+    <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>飞行记录</h2></header>
+    <div class="panel-body">
+      <div id="recordList"></div>
+      <div id="recordDetail" class="hidden"></div>
+    </div>
+  </section>
+
+  <!-- 操作说明 -->
+  <section id="panel-help" class="screen panel hidden">
+    <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>操作说明</h2></header>
+    <div class="panel-body help-text" id="helpText"></div>
+  </section>
+
+  <!-- 飞行界面 -->
+  <section id="flight" class="screen hidden">
+    <canvas id="gl"></canvas>
+    <div id="hud">
+      <div class="hud-box" id="hudLeft"></div>
+      <div class="hud-box right" id="hudRight"></div>
+    </div>
+    <div id="warnBanner" class="hidden"></div>
+    <div id="toast" class="hidden"></div>
+    <canvas id="gauges" width="920" height="170"></canvas>
+
+    <div id="touchUI">
+      <div id="stick"><div id="stickKnob"></div></div>
+      <div id="rudderBtns">
+        <button class="tbtn" id="rudL">◀ 舵</button>
+        <button class="tbtn" id="rudR">舵 ▶</button>
+      </div>
+      <div id="throttleBox">
+        <div class="thr-label">油门</div>
+        <div id="thrTrack"><div id="thrFill"></div><div id="thrThumb"></div></div>
+      </div>
+      <div id="sysBtns">
+        <button class="tbtn" id="btnEngine">启动<br>发动机</button>
+        <button class="tbtn" id="btnFlap">襟翼<br><span id="flapState">0°</span></button>
+        <button class="tbtn" id="btnGear">起落架<br><span id="gearState">DOWN</span></button>
+        <button class="tbtn" id="btnBrake">刹车</button>
+        <button class="tbtn" id="btnCam">视角</button>
+        <button class="tbtn" id="btnPause">⏸</button>
+      </div>
+      <button class="btn primary hidden" id="btnFinish">结束飞行并结算</button>
+    </div>
+
+    <div id="pauseMenu" class="overlay hidden">
+      <div class="load-box">
+        <div class="load-title">已暂停</div>
+        <button class="btn primary big-btn" id="btnResume">继续飞行</button>
+        <button class="btn big-btn" id="btnRestart">重置飞行</button>
+        <button class="btn big-btn" id="btnQuitSave">保存记录并退出</button>
+        <button class="btn big-btn danger" id="btnQuit">不保存退出</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 飞行结果 -->
+  <section id="results" class="screen panel hidden">
+    <header class="panel-head"><h2 id="resultTitle">飞行结束</h2></header>
+    <div class="panel-body">
+      <div class="score-big"><span id="resultScore">0</span><small>分 · <span id="resultGrade"></span></small></div>
+      <div id="resultStats" class="spec-table"></div>
+      <h3>评分明细</h3>
+      <div id="resultItems"></div>
+      <h3>飞行事件</h3>
+      <div id="resultEvents"></div>
+      <div class="row-btns">
+        <button class="btn primary big-btn" id="btnAgain">再次飞行</button>
+        <button class="btn big-btn" id="btnToMenu">返回主菜单</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>
