@@ -61,7 +61,7 @@ export function buildAircraftModel(ac) {
       gear.add(cyl(0.3, 0.3, 0.18, dark, s * 0.85, -1.1, 0.5, 'x'));
     }
     g.add(gear);
-    g.userData.eye = { x: 0.35, y: 0.55, z: -0.7 };  // 驾驶舱视角位置（局部）
+    g.userData.eye = { x: 0.3, y: 0.62, z: -1.55 };  // 驾驶舱视角（机翼前缘之前、玻璃之外，避免遮挡）
     g.userData.gearHeight = 1.25;                     // 停机时重心离地（用于渲染对齐）
   } else {
     // B737-800：机身圆柱 + 机头/尾锥
@@ -98,7 +98,7 @@ export function buildAircraftModel(ac) {
       gear.add(cyl(0.55, 0.55, 0.35, dark, s * 2.1, -3.5, 3.9, 'x'));
     }
     g.add(gear);
-    g.userData.eye = { x: 1.0, y: 1.15, z: -13.6 };
+    g.userData.eye = { x: 0.9, y: 1.3, z: -15.4 };
     g.userData.gearHeight = 3.6;
   }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });

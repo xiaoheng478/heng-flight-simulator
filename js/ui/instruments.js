@@ -29,8 +29,8 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn) {
   needle(g, xs[4], cy, R * 0.82, -90 + (vsC / 2000) * 130);
   num(g, xs[4], cy + R * 0.52, (d.vsFpm >= 0 ? '+' : '') + Math.round(d.vsFpm / 10) * 10, 15);
 
-  // ---- 右侧：发动机/燃油/构型 ----
-  const rx = xs[4] + R + 26;
+  // ---- 右侧：发动机/燃油/构型（位置按画布宽度自适应，保证不溢出） ----
+  const rx = W - 190;
   g.fillStyle = '#9fb4c8'; g.font = '11px system-ui'; g.textAlign = 'left';
   if (ac.engineKind === 'jet') {
     g.fillText('N1 %', rx, cy - R * 0.72);
