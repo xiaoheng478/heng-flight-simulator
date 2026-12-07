@@ -121,6 +121,9 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
 .row-btns { display: flex; gap: 12px; }
 .row-btns .btn { flex: 1; }
 
+/* 竖屏提示层文案 */
+.hint-text { color: #b8c9da; font-size: 15px; line-height: 1.6; margin: 6px 0 14px; }
+
 /* 竖屏提示（仍可操作，仅弱化仪表区） */
 @media (orientation: portrait) {
   #gauges { width: 99vw; }

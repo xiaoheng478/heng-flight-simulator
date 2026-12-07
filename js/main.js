@@ -333,6 +333,7 @@ async function startFlight() {
     updateSysBtns();
     resize();
     show('flight');
+    maybeShowRotateHint();
     setLoad(100, '准备就绪');
     setTimeout(() => $('loading').classList.add('hidden'), 250);
     toast('点「启动发动机」开始 · 点一下「刹车」松开驻车刹车', 4200);
@@ -375,6 +376,33 @@ function applyCamVisibility() {
   const hide = flight.camMode === 0;
   (flight.built.parts.cockpitHide || []).forEach(o => { o.visible = !hide; });
 }
+// ---- 横屏处理：进入飞行时尝试全屏+锁定横屏；竖屏时弹提示 ----
+let portraitDismissed = false;
+function isPortrait() { return window.innerHeight > window.innerWidth; }
+function tryLandscape() {
+  try {
+    const el = document.documentElement;
+    if (el.requestFullscreen) {
+      const p = el.requestFullscreen();
+      if (p && p.then) p.then(() => {
+        if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+      }).catch(() => {});
+    } else if (screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch (e) { /* 不支持则忽略，靠提示层引导用户手动横屏 */ }
+}
+function maybeShowRotateHint() {
+  if (isPortrait() && !portraitDismissed) {
+    tryLandscape();
+    $('rotateHint').classList.remove('hidden');
+  } else {
+    $('rotateHint').classList.add('hidden');
+  }
+}
+window.addEventListener('orientationchange', () => setTimeout(() => {
+  if (!isPortrait()) $('rotateHint').classList.add('hidden');
+}, 250));
 function cycleFlap() {
   const st = flight.st, steps = st.ac.flapSteps;
   const cur = steps.indexOf(st.flapTarget);
@@ -432,6 +460,8 @@ function bindFlightUI() {
   bb.addEventListener('pointercancel', bbUp);
   $('btnFinish').onclick = () => endFlight(true);
   $('btnResume').onclick = () => togglePause(false);
+  $('btnLandscape').onclick = () => { tryLandscape(); if (!isPortrait()) $('rotateHint').classList.add('hidden'); setTimeout(() => { if (!isPortrait()) $('rotateHint').classList.add('hidden'); }, 600); };
+  $('btnKeepPortrait').onclick = () => { portraitDismissed = true; $('rotateHint').classList.add('hidden'); };
   $('btnRestart').onclick = () => { togglePause(false); startFlight(); };
   $('btnQuit').onclick = () => { togglePause(false); cleanupFlight(); show('menu'); };
   $('btnQuitSave').onclick = () => {
