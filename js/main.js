@@ -376,33 +376,55 @@ function applyCamVisibility() {
   const hide = flight.camMode === 0;
   (flight.built.parts.cockpitHide || []).forEach(o => { o.visible = !hide; });
 }
-// ---- 横屏处理：进入飞行时尝试全屏+锁定横屏；竖屏时弹提示 ----
+// ---- 横屏处理：进飞行时尝试全屏+锁定横屏；竖屏只提示、不阻塞 ----
 let portraitDismissed = false;
 function isPortrait() { return window.innerHeight > window.innerWidth; }
-function tryLandscape() {
+function hideRotateHint() { const h = $('rotateHint'); if (h) h.classList.add('hidden'); }
+function lockLandscape() {
+  let called = false;
   try {
-    const el = document.documentElement;
-    if (el.requestFullscreen) {
-      const p = el.requestFullscreen();
-      if (p && p.then) p.then(() => {
-        if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
-      }).catch(() => {});
-    } else if (screen.orientation && screen.orientation.lock) {
-      screen.orientation.lock('landscape').catch(() => {});
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      screen.orientation.lock('landscape').catch(() => {}); called = true;
+    } else if (typeof screen.lockOrientation === 'function') {
+      screen.lockOrientation('landscape'); called = true;
+    } else if (typeof screen.mozLockOrientation === 'function') {
+      screen.mozLockOrientation('landscape'); called = true;
     }
-  } catch (e) { /* 不支持则忽略，靠提示层引导用户手动横屏 */ }
+  } catch (e) { /* 不支持就靠用户手动横屏 */ }
+  return called;
+}
+function enterFullscreen() {
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+  if (!req) return null;
+  try { const r = req.call(el); return (r && r.then) ? r : null; } catch (e) { return null; }
+}
+function tryLandscape() {
+  lockLandscape();                       // 不等全屏，先锁一次（有些浏览器不要求全屏）
+  const p = enterFullscreen();           // 再全屏
+  if (p) p.then(() => setTimeout(lockLandscape, 260)).catch(() => setTimeout(lockLandscape, 260));
+  else setTimeout(lockLandscape, 260);   // 全屏失败也再试一次锁定
 }
 function maybeShowRotateHint() {
+  const h = $('rotateHint');
+  if (!h) return;
   if (isPortrait() && !portraitDismissed) {
     tryLandscape();
-    $('rotateHint').classList.remove('hidden');
-  } else {
-    $('rotateHint').classList.add('hidden');
-  }
+    h.classList.remove('hidden');
+  } else h.classList.add('hidden');
 }
-window.addEventListener('orientationchange', () => setTimeout(() => {
-  if (!isPortrait()) $('rotateHint').classList.add('hidden');
-}, 250));
+function refreshRotateHint() {
+  if (!isPortrait()) { portraitDismissed = false; hideRotateHint(); }
+}
+window.addEventListener('resize', () => setTimeout(refreshRotateHint, 180));
+window.addEventListener('orientationchange', () => setTimeout(refreshRotateHint, 220));
+try {
+  const mq = window.matchMedia('(orientation: landscape)');
+  const onMq = () => refreshRotateHint();
+  if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
+} catch (e) {}
+document.addEventListener('fullscreenchange', () => setTimeout(() => { refreshRotateHint(); resize(); }, 220));
+document.addEventListener('webkitfullscreenchange', () => setTimeout(() => { refreshRotateHint(); resize(); }, 220));
 function cycleFlap() {
   const st = flight.st, steps = st.ac.flapSteps;
   const cur = steps.indexOf(st.flapTarget);
@@ -460,8 +482,17 @@ function bindFlightUI() {
   bb.addEventListener('pointercancel', bbUp);
   $('btnFinish').onclick = () => endFlight(true);
   $('btnResume').onclick = () => togglePause(false);
-  $('btnLandscape').onclick = () => { tryLandscape(); if (!isPortrait()) $('rotateHint').classList.add('hidden'); setTimeout(() => { if (!isPortrait()) $('rotateHint').classList.add('hidden'); }, 600); };
-  $('btnKeepPortrait').onclick = () => { portraitDismissed = true; $('rotateHint').classList.add('hidden'); };
+  $('btnLandscape').onclick = () => {
+    portraitDismissed = true;
+    tryLandscape();
+    hideRotateHint();
+    setTimeout(() => {
+      if (isPortrait()) toast('没转过来：请手动横屏，确认手机没开「竖屏锁定」；用浏览器直接打开本页成功率最高', 6000);
+    }, 700);
+  };
+  $('btnKeepPortrait').onclick = () => { portraitDismissed = true; hideRotateHint(); toast('已按竖屏继续：建议把手机横过来体验更好', 3000); };
+  // 提示层背景点一下就关，避免在任何设备上被挡死
+  $('rotateHint').addEventListener('click', (e) => { if (e.target && e.target.id === 'rotateHint') { portraitDismissed = true; hideRotateHint(); } });
   $('btnRestart').onclick = () => { togglePause(false); startFlight(); };
   $('btnQuit').onclick = () => { togglePause(false); cleanupFlight(); show('menu'); };
   $('btnQuitSave').onclick = () => {
