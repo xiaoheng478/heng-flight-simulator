@@ -41,18 +41,19 @@ function runwayTexture(designator) {
     // 边线
     g.fillStyle = '#e8e8e8';
     g.fillRect(10, 0, 5, h); g.fillRect(w - 15, 0, 5, h);
-    // 中线虚线
-    for (let y = 60; y < h - 60; y += 128) g.fillRect(w / 2 - 4, y, 8, 72);
-    // 两端入口斑马线 + 编号（end 0 = 近端入口，在画布底部；end 1 = 远端，在画布顶部）
+    // 中线虚线（约 40 m 一段）
+    for (let y = 60; y < h - 60; y += 68) g.fillRect(w / 2 - 4, y, 8, 24);
+    // 两端入口斑马线 + 编号（斑马线长约 55 m，编号紧随其后；
+    // end 0 = 近端入口，在画布底部；end 1 = 远端，在画布顶部）
     for (const end of [0, 1]) {
-      const y0 = end === 0 ? h - 18 - 110 : 18;
-      for (let i = 0; i < 8; i++) g.fillRect(28 + i * 26, y0, 13, 110);
+      const y0 = end === 0 ? h - 8 - 30 : 8;
+      for (let i = 0; i < 8; i++) g.fillRect(28 + i * 26, y0, 13, 30);
       g.save();
       g.fillStyle = '#ffffff';
       g.font = 'bold 64px Arial';
       g.textAlign = 'center';
-      if (end === 0) { g.translate(w / 2, h - 300); g.fillText(designator, 0, 0); }
-      else { g.translate(w / 2, 260); g.rotate(Math.PI); g.fillText(designator, 0, 0); }
+      if (end === 0) { g.translate(w / 2, h - 125); g.fillText(designator, 0, 0); }
+      else { g.translate(w / 2, 125); g.rotate(Math.PI); g.fillText(designator, 0, 0); }
       g.restore();
     }
   });
