@@ -526,26 +526,23 @@ function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 /* ---------------- 操纵面指令：手动 / 稳定增强 / 自动驾驶 ---------------- */
 function controlStep(dt) {
   var ap = S.ap;
-  var vsTarget = null;
-  if (!S.onGround) {
-    if (ap.on) {
-      if (ap.alt) vsTarget = clamp((ap.tAlt - S.pos[1] * 3.28084) * 2.0, -1800, 1800);
-      else if (ap.vs) vsTarget = ap.tVs;
-      else vsTarget = null;
-    } else if (S.assist) vsTarget = S.holdVs;
+
+  /* 自动驾驶的高度/升降率模式：用姿态指令做外环（积分），内环是俯仰保持 */
+  if (!S.onGround && ap.on && (ap.alt || ap.vs) && Math.abs(IN.pitch) < 0.04) {
+    var vsCmd = ap.alt ? clamp((ap.tAlt - S.pos[1] * 3.28084) * 1.4, -1800, 1800) : ap.tVs;
+    S.pitchHold = clamp(S.pitchHold + clamp(vsCmd - S.vs, -1200, 1200) * 0.000045 * dt, -0.20, 0.30);
   }
 
-  /* 纵向：配平（积分）+ 杆输入 + 俯仰阻尼；自动驾驶用同一积分器找配平 */
-  if (Math.abs(IN.pitch) < 0.04) {
-    if (vsTarget !== null) {
-      var verr = clamp(vsTarget - S.vs, -1500, 1500);
-      S.elevTrim = clamp(S.elevTrim + verr * 0.00016 * dt, -0.32, 0.32);
-    }
+  var elevCmd = IN.pitch * 0.34;
+  if (!S.onGround && Math.abs(IN.pitch) < 0.04 && (S.assist || ap.on)) {
+    var pe = S.pitchHold - S.pitch;
+    S.elevTrim = clamp(S.elevTrim + pe * 1.1 * dt, -0.30, 0.30);
+    elevCmd = S.elevTrim + clamp(2.4 * pe - 1.1 * S.q, -0.12, 0.12);
+  } else {
+    elevCmd += S.elevTrim;
   }
-  var elevCmd = S.elevTrim + IN.pitch * 0.34 - 0.45 * S.q;
   if (S.onGround) elevCmd = clamp(elevCmd, -0.05, 0.16);
 
-  /* 横向：自动驾驶按航向误差给坡度；手动直连 */
   var ailCmd = IN.roll * 0.55;
   if (ap.on && ap.hdg) {
     var errH = wrapPi(ap.tHdg - S.yaw);
@@ -559,7 +556,6 @@ function controlStep(dt) {
   S.ail += clamp(ailCmd - S.ail, -rate, rate);
   S.rud += clamp(rudCmd - S.rud, -rate, rate);
 
-  /* 自动油门 */
   if (ap.on && ap.spd) {
     S.throttle = clamp(S.throttle + clamp((ap.tSpd - S.ias) * 0.02, -0.6, 0.6) * dt, 0.1, 1);
     syncThrottle();
@@ -642,8 +638,8 @@ function physics(dt) {
     if (sp < 50) S.yaw += S.rud * 0.55 * dt * (0.35 + S.n1);
     S.agl = 0; S.gLoad = Math.max(0, L / (m * AC.g));
     if (L > 0.93 * m * AC.g && S.pitch > 0.02 && sp > 55) {
-      S.onGround = false; S.vel[1] = Math.max(0.6, sp * 0.045);
-      S.phase = "爬升"; S.takeoffVs = sp * 1.9438; S.pitchHold = 0.09; S.holdVs = 1200;
+      S.onGround = false; S.vel[1] = Math.max(0.7, sp * 0.018);
+      S.phase = "爬升"; S.takeoffVs = sp * 1.9438; S.pitchHold = 0.06; S.holdVs = 300;
       toast("离地 · " + Math.round(sp * 1.9438) + " kt");
     }
     if (S.pos[0] < 0 || S.pos[2] < 0 || S.pos[0] > SPAN_X || S.pos[2] > SPAN_Z) {
