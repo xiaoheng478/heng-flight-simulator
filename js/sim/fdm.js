@@ -34,7 +34,7 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
   return {
     ac: aircraft, ap: airport, rwy: runway, wx: weatherPreset, windDirDeg,
     eng, payloadKg,
-    pos: { x: 0, y: 0, z: 0 },        // y = 离地高度 AGL（米）
+    pos: { x: 0, y: 0, z: -70 },        // 出生点在跑道入口内 70 m，整机落在跑道面上；y = 离地高度 AGL（米）
     vel: { x: 0, y: 0, z: 0 },        // 对地速度
     pitch: 0, roll: 0, heading: runway.headingDeg,
     pitchRate: 0, rollRate: 0,

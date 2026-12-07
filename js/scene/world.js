@@ -43,16 +43,16 @@ function runwayTexture(designator) {
     g.fillRect(10, 0, 5, h); g.fillRect(w - 15, 0, 5, h);
     // 中线虚线
     for (let y = 60; y < h - 60; y += 128) g.fillRect(w / 2 - 4, y, 8, 72);
-    // 两端入口斑马线 + 编号
+    // 两端入口斑马线 + 编号（end 0 = 近端入口，在画布底部；end 1 = 远端，在画布顶部）
     for (const end of [0, 1]) {
-      const y0 = end === 0 ? 18 : h - 18 - 110;
-      for (let i = 0; i < 8; i++) g.fillRect(28 + i * 26, y0 + (end === 0 ? 0 : 0), 13, 110);
+      const y0 = end === 0 ? h - 18 - 110 : 18;
+      for (let i = 0; i < 8; i++) g.fillRect(28 + i * 26, y0, 13, 110);
       g.save();
       g.fillStyle = '#ffffff';
       g.font = 'bold 64px Arial';
       g.textAlign = 'center';
-      if (end === 0) { g.translate(w / 2, 300); g.fillText(designator, 0, 0); }
-      else { g.translate(w / 2, h - 260); g.rotate(Math.PI); g.fillText(designator, 0, 0); }
+      if (end === 0) { g.translate(w / 2, h - 300); g.fillText(designator, 0, 0); }
+      else { g.translate(w / 2, 260); g.rotate(Math.PI); g.fillText(designator, 0, 0); }
       g.restore();
     }
   });
@@ -121,8 +121,7 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     new THREE.PlaneGeometry(W, L),
     new THREE.MeshStandardMaterial({ map: rtex, roughness: 0.95 })
   );
-  rwy.rotation.x = -Math.PI / 2;
-  rwy.rotation.z = Math.PI; // 纹理近端（入口）在原点侧
+  rwy.rotation.x = -Math.PI / 2; // 画布底部 = 近端入口（原点侧），编号不镜像
   rwy.position.set(0, 0.02, -L / 2);
   rwy.receiveShadow = true;
   group.add(rwy);
