@@ -328,6 +328,7 @@ async function startFlight() {
       toastFlags: {},
     };
     bindFlightUI();
+    applyCamVisibility();
     if (input._setThrUI) input._setThrUI(0);
     updateSysBtns();
     resize();
@@ -361,12 +362,18 @@ function flightAction(a) {
     cycleFlap();
   } else if (a === 'camera') {
     flight.camMode = (flight.camMode + 1) % 3;
+    applyCamVisibility();
     toast(['驾驶舱视角', '外部追踪视角', '自由观察视角'][flight.camMode]);
   } else if (a === 'pause') {
     togglePause(true);
   } else if (a === 'engine') {
     toggleEngine();
   }
+}
+function applyCamVisibility() {
+  if (!flight) return;
+  const hide = flight.camMode === 0;
+  (flight.built.parts.cockpitHide || []).forEach(o => { o.visible = !hide; });
 }
 function cycleFlap() {
   const st = flight.st, steps = st.ac.flapSteps;

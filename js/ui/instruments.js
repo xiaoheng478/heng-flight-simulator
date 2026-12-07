@@ -29,24 +29,29 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn) {
   needle(g, xs[4], cy, R * 0.82, -90 + (vsC / 2000) * 130);
   num(g, xs[4], cy + R * 0.52, (d.vsFpm >= 0 ? '+' : '') + Math.round(d.vsFpm / 10) * 10, 15);
 
-  // ---- 右侧：发动机/燃油/构型（位置按画布宽度自适应，保证不溢出） ----
-  const rx = W - 190;
-  g.fillStyle = '#9fb4c8'; g.font = '11px system-ui'; g.textAlign = 'left';
+  // ---- 右侧：发动机/燃油/构型（数值画在条内，保证不溢出） ----
+  const rx = W - 196;
+  const bw = 104;
+  g.textAlign = 'left';
   if (ac.engineKind === 'jet') {
+    g.fillStyle = '#9fb4c8'; g.font = '11px system-ui';
     g.fillText('N1 %', rx, cy - R * 0.72);
-    bar(g, rx, cy - R * 0.62, 108, 13, d.n1 / 104, d.n1 > 100 ? '#e74c3c' : '#57c46a');
-    numL(g, rx, cy - R * 0.62 + 12, d.n1.toFixed(0) + '', 14);
+    bar(g, rx, cy - R * 0.62, bw, 14, d.n1 / 104, d.n1 > 100 ? '#e74c3c' : '#57c46a');
+    barVal(g, rx, cy - R * 0.62, bw, 14, d.n1.toFixed(0));
   } else {
+    g.fillStyle = '#9fb4c8'; g.font = '11px system-ui';
     g.fillText('RPM', rx, cy - R * 0.72);
-    bar(g, rx, cy - R * 0.62, 108, 13, d.rpm / ac.maxRpm, d.rpm > ac.maxRpm * 0.96 ? '#e74c3c' : '#57c46a');
-    numL(g, rx, cy - R * 0.62 + 12, Math.round(d.rpm / 10) * 10 + '', 14);
+    bar(g, rx, cy - R * 0.62, bw, 14, d.rpm / ac.maxRpm, d.rpm > ac.maxRpm * 0.96 ? '#e74c3c' : '#57c46a');
+    barVal(g, rx, cy - R * 0.62, bw, 14, String(Math.round(d.rpm / 10) * 10));
   }
-  g.fillStyle = '#9fb4c8'; g.fillText('THR %', rx, cy - R * 0.18);
-  bar(g, rx, cy - R * 0.08, 108, 13, ctl.throttle, '#e8b23a');
-  numL(g, rx, cy - R * 0.08 + 12, Math.round(ctl.throttle * 100) + '', 14);
-  g.fillStyle = '#9fb4c8'; g.fillText('FUEL', rx, cy + R * 0.38);
-  bar(g, rx, cy + R * 0.48, 108, 13, d.fuelFrac, d.fuelLow ? '#e74c3c' : '#4aa3d8');
-  numL(g, rx, cy + R * 0.48 + 12, Math.round(d.fuelKg) + 'kg', 13);
+  g.fillStyle = '#9fb4c8'; g.font = '11px system-ui';
+  g.fillText('THR %', rx, cy - R * 0.18);
+  bar(g, rx, cy - R * 0.08, bw, 14, ctl.throttle, '#e8b23a');
+  barVal(g, rx, cy - R * 0.08, bw, 14, String(Math.round(ctl.throttle * 100)));
+  g.fillStyle = '#9fb4c8'; g.font = '11px system-ui';
+  g.fillText('FUEL', rx, cy + R * 0.38);
+  bar(g, rx, cy + R * 0.48, bw, 14, d.fuelFrac, d.fuelLow ? '#e74c3c' : '#4aa3d8');
+  barVal(g, rx, cy + R * 0.48, bw, 14, Math.round(d.fuelKg) + 'kg');
   // 构型指示
   g.font = 'bold 13px system-ui';
   g.fillStyle = d.gearPos > 0.9 ? '#57c46a' : d.gearPos < 0.1 ? '#e74c3c' : '#e8b23a';
@@ -134,13 +139,20 @@ function bar(g, x, y, w, h, frac, color) {
   g.fillStyle = color; g.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
   g.strokeStyle = '#3d4a58'; g.lineWidth = 1; g.strokeRect(x, y, w, h);
 }
+// 数值画在条内右端（白字带深色描边，任何填充比例下都可读）
+function barVal(g, x, y, w, h, text) {
+  g.font = 'bold 12px system-ui';
+  g.textAlign = 'right';
+  g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.65)';
+  const tx = x + w - 4, ty = y + h - 3;
+  g.strokeText(text, tx, ty);
+  g.fillStyle = '#ffffff';
+  g.fillText(text, tx, ty);
+  g.textAlign = 'left';
+}
 function num(g, x, y, v, size) {
   g.fillStyle = '#ffffff'; g.font = `bold ${size}px system-ui`; g.textAlign = 'center';
   g.fillText(String(v), x, y);
-}
-function numL(g, x, y, v, size) {
-  g.fillStyle = '#ffffff'; g.font = `bold ${size}px system-ui`; g.textAlign = 'right';
-  g.fillText(String(v), x + 150, y);
 }
 function label(g, x, y, t) {
   g.fillStyle = '#8fa5ba'; g.font = '11px system-ui'; g.textAlign = 'center';
