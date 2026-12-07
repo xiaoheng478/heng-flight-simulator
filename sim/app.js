@@ -475,7 +475,7 @@ function reset() {
   S.onGround = true; S.agl = 0; S.crash = false; S.t = 0;
   S.ap.on = false; S.ap.hdg = S.ap.alt = S.ap.vs = S.ap.spd = false;
   S.assist = true; S.pitchHold = 0; S.holdVs = 0;
-  S.distKm = 0; S.airSec = 0; S.fuelStart = S.fuel; S.takeoffVs = 0;
+  S.distKm = 0; S.airSec = 0; S.fuelStart = S.fuel; S.takeoffVs = 0; S.liftT = 0;
   S.phase = "停场"; S.lastScore = null;
   document.getElementById("crash").style.display = "none";
   syncButtons(); syncAP();
@@ -638,7 +638,7 @@ function physics(dt) {
     if (sp < 50) S.yaw += S.rud * 0.55 * dt * (0.35 + S.n1);
     S.agl = 0; S.gLoad = Math.max(0, L / (m * AC.g));
     if (L > 0.93 * m * AC.g && S.pitch > 0.02 && sp > 55) {
-      S.onGround = false; S.vel[1] = Math.max(0.7, sp * 0.018);
+      S.onGround = false; S.liftT = 0; S.maxAgl = 0; S.pos[1] = h + GEARH + 0.6; S.vel[1] = Math.max(1.4, sp * 0.032);
       S.phase = "爬升"; S.takeoffVs = sp * 1.9438; S.pitchHold = 0.06; S.holdVs = 300;
       toast("离地 · " + Math.round(sp * 1.9438) + " kt");
     }
@@ -678,15 +678,20 @@ function physics(dt) {
   S.pitch = clamp(S.pitch, -1.25, 1.25);
   S.roll = clamp(S.roll, -1.5, 1.5);
 
+  S.liftT = (S.liftT || 0) + dt;
+  if (S.liftT < 1.2) S.pos[1] = Math.max(S.pos[1], h + GEARH + 0.5);
   S.agl = Math.max(0, S.pos[1] - h - GEARH);
+  S.maxAgl = Math.max(S.maxAgl || 0, S.agl);
   S.gLoad = L / (m * AC.g);
   S.distKm += Math.hypot(S.vel[0], S.vel[2]) * dt / 1000;
   S.airSec += dt;
 
   /* 接地 / 撞地 */
-  if (S.pos[1] - h < GEARH) {
+  if (S.pos[1] - h < GEARH && (S.maxAgl || 0) > 12) {
     var tvs = Math.abs(S.vel[1]);
-    if (S.vel[1] < -7.0 || Math.abs(S.roll) > 0.45) {
+    if (S.vel[1] > 0.2) {                 /* 还在爬升时贴地：抬起来，不算落地 */
+      S.pos[1] = h + GEARH; S.vel[1] = Math.max(S.vel[1], 1.2);
+    } else if (S.vel[1] < -7.0 || Math.abs(S.roll) > 0.45) {
       crash(S.vel[1] < -7 ? "撞地：垂直速度 " + tvs.toFixed(1) + " m/s，超过 7 m/s 结构限制"
         : "带 " + Math.round(S.roll * 57.3) + "° 坡度触地，翼尖擦地");
     } else touchdown(tvs);
