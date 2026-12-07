@@ -486,6 +486,7 @@ function toast(msg, ms = 2200) {
 }
 
 const camV = new THREE.Vector3(), tmpM = new THREE.Matrix4();
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 function loop(ts) {
   if (!flight) return;
   flight.raf = requestAnimationFrame(loop);
@@ -506,7 +507,10 @@ function loop(ts) {
   const grp = flight.built.group;
   const gearH = grp.userData.gearHeight;
   const renderY = st.pos.y + gearH * (0.22 + 0.78 * st.gearPos);
-  grp.position.set(st.pos.x, renderY, st.pos.z);
+  // FDM 状态是跑道局部系；渲染位置须按跑道航向旋到世界系（与机场组同变换），
+  // 否则航向非正北时飞机模型会偏离跑道（偏离量随离原点距离增大）。
+  grp.position.set(st.pos.x, renderY, st.pos.z)
+    .applyAxisAngle(UP_AXIS, -st.rwy.headingDeg * Math.PI / 180);
   const negF = { x: -f.x, y: -f.y, z: -f.z };
   tmpM.makeBasis(new THREE.Vector3(r.x, r.y, r.z), new THREE.Vector3(u.x, u.y, u.z), new THREE.Vector3(negF.x, negF.y, negF.z));
   grp.quaternion.setFromRotationMatrix(tmpM);
