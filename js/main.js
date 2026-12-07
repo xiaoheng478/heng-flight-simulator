@@ -333,7 +333,6 @@ async function startFlight() {
     updateSysBtns();
     resize();
     show('flight');
-    maybeShowRotateHint();
     setLoad(100, '准备就绪');
     setTimeout(() => $('loading').classList.add('hidden'), 250);
     toast('点「启动发动机」开始 · 点一下「刹车」松开驻车刹车', 4200);
@@ -376,55 +375,9 @@ function applyCamVisibility() {
   const hide = flight.camMode === 0;
   (flight.built.parts.cockpitHide || []).forEach(o => { o.visible = !hide; });
 }
-// ---- 横屏处理：进飞行时尝试全屏+锁定横屏；竖屏只提示、不阻塞 ----
-let portraitDismissed = false;
-function isPortrait() { return window.innerHeight > window.innerWidth; }
-function hideRotateHint() { const h = $('rotateHint'); if (h) h.classList.add('hidden'); }
-function lockLandscape() {
-  let called = false;
-  try {
-    if (screen.orientation && typeof screen.orientation.lock === 'function') {
-      screen.orientation.lock('landscape').catch(() => {}); called = true;
-    } else if (typeof screen.lockOrientation === 'function') {
-      screen.lockOrientation('landscape'); called = true;
-    } else if (typeof screen.mozLockOrientation === 'function') {
-      screen.mozLockOrientation('landscape'); called = true;
-    }
-  } catch (e) { /* 不支持就靠用户手动横屏 */ }
-  return called;
-}
-function enterFullscreen() {
-  const el = document.documentElement;
-  const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
-  if (!req) return null;
-  try { const r = req.call(el); return (r && r.then) ? r : null; } catch (e) { return null; }
-}
-function tryLandscape() {
-  lockLandscape();                       // 不等全屏，先锁一次（有些浏览器不要求全屏）
-  const p = enterFullscreen();           // 再全屏
-  if (p) p.then(() => setTimeout(lockLandscape, 260)).catch(() => setTimeout(lockLandscape, 260));
-  else setTimeout(lockLandscape, 260);   // 全屏失败也再试一次锁定
-}
-function maybeShowRotateHint() {
-  const h = $('rotateHint');
-  if (!h) return;
-  if (isPortrait() && !portraitDismissed) {
-    tryLandscape();
-    h.classList.remove('hidden');
-  } else h.classList.add('hidden');
-}
-function refreshRotateHint() {
-  if (!isPortrait()) { portraitDismissed = false; hideRotateHint(); }
-}
-window.addEventListener('resize', () => setTimeout(refreshRotateHint, 180));
-window.addEventListener('orientationchange', () => setTimeout(refreshRotateHint, 220));
-try {
-  const mq = window.matchMedia('(orientation: landscape)');
-  const onMq = () => refreshRotateHint();
-  if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
-} catch (e) {}
-document.addEventListener('fullscreenchange', () => setTimeout(() => { refreshRotateHint(); resize(); }, 220));
-document.addEventListener('webkitfullscreenchange', () => setTimeout(() => { refreshRotateHint(); resize(); }, 220));
+// ---- 固定 960×540 设计空间：竖屏时自动旋转 90°，不依赖全屏/系统横屏锁 ----
+const STAGE_W = 960, STAGE_H = 540;
+let stageScale = 1;
 function cycleFlap() {
   const st = flight.st, steps = st.ac.flapSteps;
   const cur = steps.indexOf(st.flapTarget);
@@ -460,39 +413,20 @@ function bindFlightUI() {
   $('btnGear').onclick = () => flightAction('gear');
   $('btnCam').onclick = () => flightAction('camera');
   $('btnPause').onclick = () => togglePause(true);
-  // 刹车按钮：点按切换驻车刹车，按住为轮刹
+  // 刹车按钮：点一下切换驻车刹车（不做按住时长/速度门槛，任何时候都能点动）
   const bb = $('btnBrake');
-  bb.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    downAt = performance.now();
-    input.brakeTouch = true;
-    bb.classList.add('active');
-  });
-  const bbUp = () => {
+  const toggleParkBrake = (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    const st = flight && flight.st;
+    if (!st) return;
+    st.parkBrake = !st.parkBrake;
     input.brakeTouch = false;
-    bb.classList.remove('active');
-    const st = flight.st;
-    if (performance.now() - downAt < 300 && st.onGround && st.derived.gsKt < 2) {
-      st.parkBrake = !st.parkBrake;
-      toast(st.parkBrake ? '驻车刹车已拉紧' : '驻车刹车已松开');
-      updateSysBtns();
-    }
+    toast(st.parkBrake ? '驻车刹车已拉紧' : '驻车刹车已松开');
+    updateSysBtns();
   };
-  bb.addEventListener('pointerup', bbUp);
-  bb.addEventListener('pointercancel', bbUp);
+  bb.onclick = toggleParkBrake;
   $('btnFinish').onclick = () => endFlight(true);
   $('btnResume').onclick = () => togglePause(false);
-  $('btnLandscape').onclick = () => {
-    portraitDismissed = true;
-    tryLandscape();
-    hideRotateHint();
-    setTimeout(() => {
-      if (isPortrait()) toast('没转过来：请手动横屏，确认手机没开「竖屏锁定」；用浏览器直接打开本页成功率最高', 6000);
-    }, 700);
-  };
-  $('btnKeepPortrait').onclick = () => { portraitDismissed = true; hideRotateHint(); toast('已按竖屏继续：建议把手机横过来体验更好', 3000); };
-  // 提示层背景点一下就关，避免在任何设备上被挡死
-  $('rotateHint').addEventListener('click', (e) => { if (e.target && e.target.id === 'rotateHint') { portraitDismissed = true; hideRotateHint(); } });
   $('btnRestart').onclick = () => { togglePause(false); startFlight(); };
   $('btnQuit').onclick = () => { togglePause(false); cleanupFlight(); show('menu'); };
   $('btnQuitSave').onclick = () => {
@@ -507,8 +441,8 @@ function bindFlightUI() {
     if (!flight || flight.camMode !== 2 || !pointers.has(e.pointerId)) return;
     const p = pointers.get(e.pointerId);
     if (pointers.size === 1) {
-      flight.orbit.yaw -= (e.clientX - p.x) * 0.008;
-      flight.orbit.pitch = Math.max(-0.1, Math.min(1.2, flight.orbit.pitch + (e.clientY - p.y) * 0.006));
+      flight.orbit.yaw -= (e.clientX - p.x) / (stageScale || 1) * 0.008;
+      flight.orbit.pitch = Math.max(-0.1, Math.min(1.2, flight.orbit.pitch + (e.clientY - p.y) / (stageScale || 1) * 0.006));
     }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
@@ -679,11 +613,24 @@ $('btnAgain').onclick = () => startFlight();
 $('btnToMenu').onclick = () => show('menu');
 
 function resize() {
-  if (renderer) renderer.setSize(innerWidth, innerHeight, false);
-  if (flight && flight.cam) { flight.cam.aspect = innerWidth / innerHeight; flight.cam.updateProjectionMatrix(); }
+  const vw = innerWidth, vh = innerHeight;
+  const portrait = vh > vw;                     // 竖着拿手机：把整个舞台转 90°
+  const s = Math.min(vw / (portrait ? STAGE_H : STAGE_W), vh / (portrait ? STAGE_W : STAGE_H));
+  stageScale = s;
+  const fl = $('flight');
+  if (fl) {
+    fl.style.width = STAGE_W + 'px';
+    fl.style.height = STAGE_H + 'px';
+    fl.style.left = '50%';
+    fl.style.top = '50%';
+    fl.style.transform = `translate(-50%, -50%) ${portrait ? 'rotate(90deg) ' : ''}scale(${s})`;
+  }
+  if (renderer) renderer.setSize(STAGE_W, STAGE_H, false);
+  if (flight && flight.cam) { flight.cam.aspect = STAGE_W / STAGE_H; flight.cam.updateProjectionMatrix(); }
 }
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+document.addEventListener('fullscreenchange', () => setTimeout(resize, 200));
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => { if (screen === 'flight') e.preventDefault(); });
 

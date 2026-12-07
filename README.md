@@ -63,7 +63,7 @@ GitHub Pages：仓库 Settings → Pages → Source 选 `master` 分支根目录
 
 ```
 index.html            页面与界面结构
-css/style.css         样式（航空风、横屏优先）
+css/style.css         样式（航空风；飞行界面固定 960×540 设计空间，JS 缩放/竖屏自动旋转）
 lib/                  Three.js r160（MIT，本地 vendored）
 js/main.js            界面流程、飞行会话、渲染循环、视角
 js/data/              飞机与机场数据（真实公开数据，含来源说明）

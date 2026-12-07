@@ -78,41 +78,47 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
 #loadText { color: #8fa5ba; font-size: 14px; }
 .load-error { color: #ff9d9d; background: #2a1418; border: 1px solid #7a3038; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.6; }
 
-/* ---------- 飞行界面 ---------- */
-#flight { position: relative; overflow: hidden; background: #000; }
-#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-#hud { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; z-index: 3; }
-.hud-box { background: rgba(8,12,18,.55); border: 1px solid rgba(90,130,170,.35); border-radius: 10px; padding: 7px 12px; font-size: 13.5px; line-height: 1.65; font-variant-numeric: tabular-nums; }
-.hud-box b { color: #ffd34d; font-size: 16px; }
+/* ---------- 飞行界面：固定 960×540 设计空间，由 JS 缩放/旋转适配任意屏幕 ---------- */
+#flight { position: fixed; left: 0; top: 0; width: 960px; height: 540px; overflow: hidden;
+  background: #000; transform-origin: center center; z-index: 1; }
+#gl { position: absolute; inset: 0; width: 960px; height: 540px; display: block; touch-action: none; }
+#hud { position: absolute; top: 10px; left: 14px; right: 14px; display: flex; justify-content: space-between;
+  align-items: flex-start; pointer-events: none; z-index: 3; }
+.hud-box { background: rgba(8,12,18,.58); border: 1px solid rgba(90,130,170,.35); border-radius: 10px;
+  padding: 9px 13px; font-size: 17px; line-height: 1.62; font-variant-numeric: tabular-nums; }
+.hud-box b { color: #ffd34d; font-size: 21px; }
 .hud-box.right { text-align: right; }
-#warnBanner { position: absolute; top: 16%; left: 50%; transform: translateX(-50%); z-index: 4;
-  background: rgba(160,20,20,.85); color: #fff; font-weight: 800; font-size: clamp(17px, 3.6vw, 26px);
+#warnBanner { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); z-index: 4;
+  background: rgba(160,20,20,.85); color: #fff; font-weight: 800; font-size: 26px;
   padding: 8px 22px; border-radius: 10px; letter-spacing: 2px; animation: blink .5s steps(2) infinite; pointer-events: none; }
 @keyframes blink { 50% { opacity: .35; } }
-#toast { position: absolute; top: 27%; left: 50%; transform: translateX(-50%); z-index: 4; background: rgba(10,16,24,.85);
-  border: 1px solid #2f83c5; color: #cfe6ff; padding: 8px 18px; border-radius: 10px; font-size: 15px; pointer-events: none; }
-#gauges { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(6px + env(safe-area-inset-bottom));
-  width: min(920px, 97vw); height: auto; z-index: 2; pointer-events: none; }
+#toast { position: absolute; top: 128px; left: 50%; transform: translateX(-50%); z-index: 4; background: rgba(10,16,24,.88);
+  border: 1px solid #2f83c5; color: #cfe6ff; padding: 9px 18px; border-radius: 10px; font-size: 17px;
+  max-width: 620px; text-align: center; line-height: 1.5; pointer-events: none; }
+#gauges { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px;
+  width: 640px; height: auto; z-index: 2; pointer-events: none; }
 
-/* 触控区 */
+/* 触控区（全部用 960×540 内的绝对坐标，互不重叠） */
 #touchUI { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 #touchUI > * { pointer-events: auto; }
-#stick { position: absolute; left: calc(18px + env(safe-area-inset-left)); bottom: 21vh; width: 128px; height: 128px;
+#stick { position: absolute; left: 14px; bottom: 16px; width: 112px; height: 112px;
   border-radius: 50%; background: rgba(20,32,46,.45); border: 2px solid rgba(120,170,220,.4); touch-action: none; }
-#stickKnob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%;
+#stickKnob { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%;
   background: rgba(70,110,150,.75); border: 2px solid rgba(180,215,250,.6); }
-#rudderBtns { position: absolute; left: calc(22px + env(safe-area-inset-left)); bottom: calc(15.5vh); display: flex; gap: 10px; }
-#throttleBox { position: absolute; right: calc(96px + env(safe-area-inset-right)); bottom: 21vh; display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.thr-label { font-size: 12px; color: #b8cbdd; background: rgba(8,12,18,.5); padding: 2px 8px; border-radius: 6px; }
-#thrTrack { position: relative; width: 46px; height: 148px; background: rgba(20,32,46,.5); border: 2px solid rgba(120,170,220,.4); border-radius: 12px; touch-action: none; overflow: hidden; }
+#rudderBtns { position: absolute; left: 14px; bottom: 156px; display: flex; gap: 10px; }
+#throttleBox { position: absolute; right: 16px; top: 120px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.thr-label { font-size: 13px; color: #b8cbdd; background: rgba(8,12,18,.5); padding: 2px 9px; border-radius: 6px; }
+#thrTrack { position: relative; width: 46px; height: 140px; background: rgba(20,32,46,.55); border: 2px solid rgba(120,170,220,.4);
+  border-radius: 12px; touch-action: none; overflow: hidden; }
 #thrFill { position: absolute; bottom: 0; left: 0; right: 0; height: 0%; background: linear-gradient(180deg, #e8b23a, #a8741a); }
 #thrThumb { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #fff; }
-#sysBtns { position: absolute; right: calc(14px + env(safe-area-inset-right)); bottom: 20vh; display: grid; grid-template-columns: 64px 64px; gap: 9px; }
-.tbtn { min-width: 60px; min-height: 52px; padding: 6px 4px; background: rgba(18,30,44,.72); color: #dfe9f2;
-  border: 1px solid rgba(120,170,220,.45); border-radius: 12px; font-size: 13.5px; line-height: 1.35; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+#sysBtns { position: absolute; right: 8px; bottom: 14px; display: grid; grid-template-columns: 66px 66px; gap: 10px; }
+.tbtn { min-width: 66px; min-height: 60px; padding: 6px 5px; background: rgba(18,30,44,.74); color: #dfe9f2;
+  border: 1px solid rgba(120,170,220,.45); border-radius: 12px; font-size: 15px; line-height: 1.32; cursor: pointer;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .tbtn.active, .tbtn.on { background: rgba(38,90,140,.9); border-color: #57a7e8; }
 .tbtn.warn { border-color: #e74c3c; color: #ff9d9d; }
-#btnFinish { position: absolute; left: 50%; transform: translateX(-50%); bottom: 24vh; z-index: 5; padding: 14px 22px; font-size: 17px; }
+#btnFinish { position: absolute; left: 50%; transform: translateX(-50%); bottom: 290px; z-index: 5; padding: 12px 20px; font-size: 16px; }
 
 /* 结果 */
 .score-big { text-align: center; font-size: 54px; font-weight: 800; color: #ffd34d; }
@@ -120,29 +126,3 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
 #resultItems, #resultEvents { background: #101a26; border: 1px solid #22374d; border-radius: 12px; padding: 10px 16px; line-height: 1.9; font-size: 14.5px; }
 .row-btns { display: flex; gap: 12px; }
 .row-btns .btn { flex: 1; }
-
-/* 竖屏提示层文案 */
-.hint-text { color: #b8c9da; font-size: 15px; line-height: 1.6; margin: 6px 0 14px; }
-
-/* 竖屏提示（仍可操作，仅弱化仪表区） */
-@media (orientation: portrait) {
-  #gauges { width: 99vw; }
-  #stick { bottom: 26vh; }
-  #sysBtns { bottom: 25vh; }
-  #throttleBox { right: calc(154px + env(safe-area-inset-right)); bottom: 26vh; }
-}
-/* 横屏扁平屏（手机横过来 344~430px 高）：仪表盘收窄下移，操控区贴两侧，互不遮挡 */
-@media (max-height: 460px) {
-  #gauges { width: min(560px, 70vw); }
-  #stick { bottom: calc(128px + env(safe-area-inset-bottom)); width: 104px; height: 104px; }
-  #stickKnob { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
-  #rudderBtns { left: calc(20px + env(safe-area-inset-left)); bottom: calc(92px + env(safe-area-inset-bottom)); gap: 8px; }
-  #throttleBox { right: calc(16px + env(safe-area-inset-right)); bottom: calc(240px + env(safe-area-inset-bottom)); }
-  #thrTrack { height: 90px; width: 40px; }
-  #sysBtns { right: calc(8px + env(safe-area-inset-right)); bottom: calc(128px + env(safe-area-inset-bottom)); grid-template-columns: 58px 58px; gap: 7px; }
-  .tbtn { min-height: 44px; min-width: 54px; font-size: 12.5px; padding: 5px 3px; }
-  #btnFinish { bottom: 15vh; padding: 10px 18px; font-size: 15px; }
-  .hud-box { padding: 4px 8px; font-size: 11.5px; line-height: 1.5; }
-  .hud-box b { font-size: 13px; }
-  .hud-box.right { position: absolute; left: 0; top: 74px; max-width: 62vw; text-align: left; }
-}
