@@ -126,3 +126,42 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
 #resultItems, #resultEvents { background: #101a26; border: 1px solid #22374d; border-radius: 12px; padding: 10px 16px; line-height: 1.9; font-size: 14.5px; }
 .row-btns { display: flex; gap: 12px; }
 .row-btns .btn { flex: 1; }
+
+/* ---------- 竖屏专用排版（不旋转画面）：画面铺满，控件沿底部分区 ---------- */
+#flight.portraitUI { --gh: calc(96vw * 0.185); }      /* 仪表盘高度 ≈ 宽度×0.185 */
+#flight.portraitUI #gl { width: 100%; height: 100%; }
+#flight.portraitUI #hud { top: calc(8px + env(safe-area-inset-top)); left: 10px; right: 10px; }
+#flight.portraitUI .hud-box { font-size: 15px; line-height: 1.58; padding: 7px 11px; }
+#flight.portraitUI .hud-box b { font-size: 18px; }
+#flight.portraitUI #warnBanner { top: 14%; font-size: 20px; }
+#flight.portraitUI #toast { top: 20%; font-size: 15px; max-width: 84vw; }
+#flight.portraitUI #gauges { width: 96vw; bottom: calc(4px + env(safe-area-inset-bottom)); }
+
+#flight.portraitUI #stick {
+  left: calc(10px + env(safe-area-inset-left));
+  bottom: calc(var(--gh) + 16px + env(safe-area-inset-bottom));
+  width: 116px; height: 116px;
+}
+#flight.portraitUI #stickKnob { width: 50px; height: 50px; margin: -25px 0 0 -25px; }
+#flight.portraitUI #rudderBtns {
+  left: calc(10px + env(safe-area-inset-left));
+  bottom: calc(var(--gh) + 150px + env(safe-area-inset-bottom));
+  gap: 8px;
+}
+#flight.portraitUI #rudderBtns .tbtn { min-width: 56px; min-height: 48px; font-size: 14px; }
+#flight.portraitUI #throttleBox {
+  left: 50%; right: auto; top: auto;
+  transform: translateX(-50%);
+  bottom: calc(var(--gh) + 16px + env(safe-area-inset-bottom));
+}
+#flight.portraitUI #thrTrack { width: 44px; height: 132px; }
+#flight.portraitUI #sysBtns {
+  right: calc(10px + env(safe-area-inset-right));
+  bottom: calc(var(--gh) + 16px + env(safe-area-inset-bottom));
+  grid-template-columns: 62px 62px; gap: 8px;
+}
+#flight.portraitUI .tbtn { min-width: 62px; min-height: 52px; font-size: 14px; padding: 5px 4px; }
+#flight.portraitUI #btnFinish {
+  left: 50%; bottom: calc(var(--gh) + 214px + env(safe-area-inset-bottom));
+  padding: 11px 18px; font-size: 15px;
+}

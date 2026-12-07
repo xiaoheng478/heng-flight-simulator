@@ -614,19 +614,33 @@ $('btnToMenu').onclick = () => show('menu');
 
 function resize() {
   const vw = innerWidth, vh = innerHeight;
-  const portrait = vh > vw;                     // 竖着拿手机：把整个舞台转 90°
-  const s = Math.min(vw / (portrait ? STAGE_H : STAGE_W), vh / (portrait ? STAGE_W : STAGE_H));
-  stageScale = s;
+  const portrait = vh > vw;                 // 竖屏：不旋转画面，用竖屏专用排版
   const fl = $('flight');
-  if (fl) {
+  if (!fl) return;
+  if (portrait) {
+    // 竖屏：铺满视口，按 vw/vh 排布（CSS 的 #flight.portraitUI）
+    fl.classList.add('portraitUI');
+    fl.style.width = '100%';
+    fl.style.height = '100%';
+    fl.style.left = '0';
+    fl.style.top = '0';
+    fl.style.transform = 'none';
+    stageScale = 1;
+    if (renderer) renderer.setSize(vw, vh, false);
+    if (flight && flight.cam) { flight.cam.aspect = vw / vh; flight.cam.updateProjectionMatrix(); }
+  } else {
+    // 横屏：固定 960×540 设计空间整体缩放（含少量留边，保证仪表不被拉变形）
+    fl.classList.remove('portraitUI');
+    const s = Math.min(vw / STAGE_W, vh / STAGE_H);
+    stageScale = s;
     fl.style.width = STAGE_W + 'px';
     fl.style.height = STAGE_H + 'px';
     fl.style.left = '50%';
     fl.style.top = '50%';
-    fl.style.transform = `translate(-50%, -50%) ${portrait ? 'rotate(90deg) ' : ''}scale(${s})`;
+    fl.style.transform = `translate(-50%, -50%) scale(${s})`;
+    if (renderer) renderer.setSize(STAGE_W, STAGE_H, false);
+    if (flight && flight.cam) { flight.cam.aspect = STAGE_W / STAGE_H; flight.cam.updateProjectionMatrix(); }
   }
-  if (renderer) renderer.setSize(STAGE_W, STAGE_H, false);
-  if (flight && flight.cam) { flight.cam.aspect = STAGE_W / STAGE_H; flight.cam.updateProjectionMatrix(); }
 }
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 200));
