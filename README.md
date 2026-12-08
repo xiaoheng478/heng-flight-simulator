@@ -42,9 +42,10 @@
 - 任务模式（≥5）与训练模式（≥8）、飞行报告扩充（起飞质量/巡航稳定性/操纵平稳度）
 - 音效扩展（风噪/襟翼/环境）、摇杆位置自定义、键位映射、帧率模式、飞机解锁与任务进度存档
 - `main.js` 模块拆分（FlightPhysics / AirportSystem / MissionSystem …）
-- GitHub Pages 自动部署：当前仍是“分支直出”（Settings → Pages → master 根目录），
-  已加 CI（`.github/workflows/ci.yml`）做语法检查 + 单测 + 静态引用自检；
-  如要改成 Actions 发布需在仓库 Pages 设置里把 Source 切到 GitHub Actions
+- **GitHub Actions**：本机 `./ci.sh` 等价实现（语法检查 + 静态引用自检 + 两个单测，
+  可复现），但推送令牌缺少 `workflow` 权限，`.github/workflows/*.yml` 无法经 token 推送；
+  需在 GitHub 网页端新建 workflow（内容即 `./ci.sh` 的三步），或改用带 `workflow` scope 的 token
+- Pages 部署仍为“分支直出”（Settings → Pages → master 根目录），没改成 Actions 发布
 
 **测试边界（如实说明）**：无真实安卓手机可用，移动端结论来自 Chromium 的
 Android 视口模拟（`is_mobile` + `has_touch`，844×390 / 390×844）与触摸事件注入，
