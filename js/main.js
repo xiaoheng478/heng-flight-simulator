@@ -9,7 +9,7 @@ import { scoreFlight } from './sim/scoring.js';
 import { createWorld } from './scene/world.js';
 import { buildAircraftModel } from './scene/model.js';
 import { drawInstruments } from './ui/instruments.js';
-import { InputController, bindStick, bindThrottle, bindHold } from './input.js';
+import { InputController, bindStick, bindThrottle, bindHold, installInputSafety } from './input.js';
 import { loadRecords, saveRecord, deleteRecord, clearRecords, buildRecord } from './records.js';
 import { loadSettings, saveSettings, qualityParams } from './settings.js';
 import { createAudio } from './audio.js';
@@ -238,6 +238,10 @@ function renderSettings() {
   });
   $('sens').value = Math.round(settings.sensitivity * 100);
   $('sensVal').textContent = settings.sensitivity.toFixed(2) + '×';
+  document.querySelectorAll('#selAssist .chip').forEach(ch => {
+    ch.classList.toggle('sel', +ch.dataset.a === settings.assist);
+    ch.onclick = () => { settings.assist = +ch.dataset.a; saveSettings(settings); renderSettings(); if (flight) flight.st.assist = settings.assist; };
+  });
   $('chkGauges').checked = settings.showGauges;
   $('chkSound').checked = !!settings.sound;
   $('chkAlerts').checked = !!settings.alerts;
@@ -321,7 +325,10 @@ const HELP_HTML = `
 <tr><td>Shift / Ctrl</td><td>油门加 / 减</td></tr>
 <tr><td>F / G / B</td><td>襟翼 / 起落架 / 刹车</td></tr>
 <tr><td>V / Enter / P</td><td>切换视角 / 发动机启动停车 / 暂停</td></tr>
+<tr><td>F3</td><td>调试数据面板（俯仰/横滚/偏航输入、航向、坡度、偏航角速度、dt、FPS、风、辅助等级）</td></tr>
 </table>
+<h4>横屏与后台</h4>
+<p>竖屏进入飞行会先显示 <b>ROTATE YOUR DEVICE</b> 引导：点「开始飞行（横屏）」会尝试进入全屏并锁定横屏；若浏览器拒绝锁定，仍可用竖屏专用排版继续（画面不会被挤压）。切到后台或窗口失焦时会自动暂停并清空所有操纵输入，回来后不会带着残留舵量继续飞。</p>
 <h4>飞行要点</h4>
 <p>速度不足或迎角过大会失速：听到失速警告请推杆减小迎角、加油门改出。着陆前务必放下起落架（737），接地下降率超过 3.2 m/s 会造成损伤、超过 6.5 m/s 坠毁。拉平后要收油门，否则地面效应会让飞机浮着不落地。风会影响地速与着陆漂移，侧风时用方向舵修正。</p>
 <h4>评分规则（公开）</h4>
@@ -613,8 +620,79 @@ const audio = createAudio();
 // 全局共享输入控制器（UI 只绑定一次，跨飞行复用）
 const input = new InputController({
   sensitivity: settings.sensitivity,
-  onAction: (a) => flightAction(a),
+  deadzone: settings.deadzone,
+  onAction: (a) => { if (a === 'debug') { toggleDebug(); return; } flightAction(a); },
 });
+
+// 切后台/失焦：清空输入并安全暂停（回来后可继续），避免“后台里飞机自己转”
+installInputSafety(input, {
+  onPause: (why) => {
+    if (!flight || flight.over) return;
+    if (why === 'visibility' || why === 'blur') {
+      if (!flight.paused) togglePause(true, '已切换到后台，自动暂停');
+    } else if (why === 'rotate' || why === 'resize-rotate') {
+      if (flight) { flight.st.rollRate = 0; flight.st.yawRate = 0; }
+      toast('屏幕方向变化：已复位操纵输入');
+    }
+  },
+});
+
+// ---- 横屏引导与全屏/方向锁定 ----
+let gateDismissed = false;
+function isPortrait() { return innerHeight > innerWidth; }
+function showOrientGate() {
+  if (gateDismissed) return false;
+  if (!$('orientGate')) return false;
+  $('orientGate').classList.remove('hidden');
+  return true;
+}
+function hideOrientGate() { $('orientGate').classList.add('hidden'); }
+async function enterLandscapeMode() {
+  // 顺序：先全屏（必须在用户手势内），再尝试锁方向；失败不阻断游戏
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    }
+  } catch { /* 用户拒绝或浏览器不支持，忽略 */ }
+  try {
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
+  } catch { /* Android Chrome 在非全屏/桌面端会拒绝，保留手动旋转提示 */ }
+  gateDismissed = true;
+  hideOrientGate();
+  setTimeout(resize, 250);
+}
+if ($('btnGoLandscape')) $('btnGoLandscape').onclick = () => enterLandscapeMode();
+if ($('btnGateClose')) $('btnGateClose').onclick = () => { gateDismissed = true; hideOrientGate(); resize(); };
+window.addEventListener('orientationchange', () => { if (!isPortrait()) { gateDismissed = true; hideOrientGate(); } setTimeout(resize, 200); });
+
+// ---- 调试数据面板（F3 或设置项开启；正式版默认关闭）----
+function toggleDebug(force) {
+  const on = force === undefined ? !settings.debug : !!force;
+  settings.debug = on;
+  saveSettings(settings);
+  const p = $('debugPanel');
+  if (p) p.classList.toggle('hidden', !on);
+  if (on && !flight) toast('调试面板只在飞行中显示数据');
+}
+function updateDebugPanel() {
+  const p = $('debugPanel');
+  if (!p || settings.debug === false || !flight) return;
+  const st = flight.st, d = st.derived, c = flight.input.ctl, s = flight.input.stick;
+  const fps = flight._fps || 0, dt = flight._dtMs || 0;
+  const windKt = (st.wx && st.wx.windKt) || 0;
+  const lines = [
+    `FPS ${fps.toFixed(0)}  dt ${dt.toFixed(1)}ms`,
+    `PITCH IN ${c.elevator.toFixed(3)}   STICK ${s.y.toFixed(2)}${s.active ? ' (ACTIVE)' : ' (IDLE)'}`,
+    `ROLL  IN ${c.aileron.toFixed(3)}   STICK ${s.x.toFixed(2)}`,
+    `YAW   IN ${c.rudder.toFixed(3)}   RUD ${flight.input.rudderTouch}`,
+    `THR   IN ${c.throttle.toFixed(2)}  BRAKE ${c.brake ? 1 : 0}`,
+    `HDG ${d.heading.toFixed(1)}  TRACK ${d.trackDeg.toFixed(1)}  DRIFT ${d.driftDeg.toFixed(1)}`,
+    `PITCH ${st.pitch.toFixed(1)}  ROLL ${st.roll.toFixed(1)}  AOA ${d.alphaDeg.toFixed(1)}`,
+    `RATES p${(st.pitchRate || 0).toFixed(2)} r${(st.rollRate || 0).toFixed(2)} y${(d.yawRate || 0).toFixed(2)}`,
+    `WIND ${windKt}kt @${st.windDirDeg}°  ASSIST ${st.assist}  ${st.onGround ? 'GND' : 'AIR'}`,
+  ];
+  p.textContent = lines.join('\n');
+}
 
 function setLoad(pct, text) {
   $('loading').classList.remove('hidden');
@@ -682,6 +760,7 @@ async function startFlight() {
       aircraft: ac, airport: ap, runway: rwy,
       fuelKg: Math.round(ac.fuelCapKg * cfg.fuelFrac),
       weatherPreset: wx, windDirDeg: cfg.windDirDeg,
+      assist: settings.assist,
     });
     st._startWall = new Date().toISOString();
 
@@ -690,7 +769,9 @@ async function startFlight() {
     input.stick.x = 0; input.stick.y = 0; input.stick.active = false;
     input.rudderTouch = 0; input.brakeTouch = false;
     input.sensitivity = settings.sensitivity;
+    input.deadzone = settings.deadzone;
     input.attach();
+    input.resetAll('start-flight');
 
     flight = {
       st, world, built, input, camMode: 0, paused: false, over: false,
@@ -712,6 +793,7 @@ async function startFlight() {
     updateSysBtns();
     resize();
     show('flight');
+    if (isPortrait()) showOrientGate();
     setLoad(100, '准备就绪');
     setTimeout(() => $('loading').classList.add('hidden'), 250);
     toast('点「启动发动机」开始 · 点一下「刹车」松开驻车刹车', 4200);
@@ -780,11 +862,16 @@ function toggleEngine() {
   }
   updateSysBtns();
 }
-function togglePause(on) {
+function togglePause(on, note) {
   if (!flight) return;
   flight.paused = on;
   $('pauseMenu').classList.toggle('hidden', !on);
-  if (on) renderPauseSettings();
+  if (on) {
+    input.resetAll('pause');            // 暂停即清空操纵，恢复后不会“自己还在转”
+    flight.st.rollRate = 0; flight.st.yawRate = 0;
+    renderPauseSettings();
+    if (note) toast(note, 3000);
+  }
 }
 function renderPauseSettings() {
   $('pauseSens').value = Math.round(settings.sensitivity * 100);
@@ -792,6 +879,7 @@ function renderPauseSettings() {
   $('pauseGauges').checked = !!settings.showGauges;
   $('pauseSound').checked = !!settings.sound;
   document.querySelectorAll('#pauseQuality .chip').forEach(ch => ch.classList.toggle('sel', ch.dataset.q === settings.quality));
+  document.querySelectorAll('#pauseAssist .chip').forEach(ch => ch.classList.toggle('sel', +ch.dataset.a === settings.assist));
 }
 function applyQualityLive() {
   const qp = qualityParams(settings.quality);
@@ -840,6 +928,16 @@ function bindFlightUI() {
     ch.onclick = () => {
       settings.quality = ch.dataset.q; saveSettings(settings);
       applyQualityLive(); renderPauseSettings();
+    };
+  });
+  document.querySelectorAll('#pauseAssist .chip').forEach(ch => {
+    ch.onclick = () => {
+      settings.assist = +ch.dataset.a; saveSettings(settings);
+      if (flight) {
+        flight.st.assist = settings.assist;
+        toast(['飞行辅助已关闭（纯气动）', '飞行辅助：标准', '飞行辅助：强'][settings.assist]);
+      }
+      renderPauseSettings();
     };
   });
   $('pauseGauges').onchange = (e) => { settings.showGauges = e.target.checked; saveSettings(settings); };
@@ -908,6 +1006,8 @@ function loop(ts) {
   flight.raf = requestAnimationFrame(loop);
   const now = performance.now();
   const dtReal = Math.min(0.05, flight.lastTs ? (now - flight.lastTs) / 1000 : 0.016);
+  flight._dtMs = dtReal * 1000;
+  flight._fps = (flight._fps ? flight._fps * 0.9 + (1 / Math.max(dtReal, 1e-3)) * 0.1 : 1 / Math.max(dtReal, 1e-3));
   flight.lastTs = now;
   const st = flight.st;
   if (!flight.paused && !flight.over) {
@@ -996,6 +1096,7 @@ function loop(ts) {
     if (settings.showGauges) drawInstruments($('gauges'), d, st.ac, flight.input.ctl, gearWarnCheck(st), settings.units);
     $('gauges').style.display = settings.showGauges ? '' : 'none';
     updateSysBtns();
+    updateDebugPanel();
     // 警告
     const warn = $('warnBanner');
     if (d.stalled) { warn.textContent = '⚠ 失速 STALL'; warn.classList.remove('hidden'); }

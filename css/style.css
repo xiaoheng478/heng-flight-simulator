@@ -225,3 +225,24 @@ body.theme-light .help-text { color: #2b3d4d; }
 body.theme-light .overlay { background: rgba(236,242,248,.94); }
 body.theme-light .load-bar { background: #d3dfea; }
 body.theme-light .load-title { color: #12202c; }
+
+/* ---------- V2：横屏引导 ---------- */
+#orientGate { z-index: 70; background: radial-gradient(900px 500px at 50% 0%, #14304a, #060b11 70%); }
+.orient-box { width: min(420px, 92vw); display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 20px; }
+.orient-box h2 { font-size: 20px; letter-spacing: 3px; color: #9fd0ff; }
+.orient-box p { font-size: 13.5px; line-height: 1.6; color: #a9bfd4; }
+.rotate-icon { font-size: 58px; display: inline-block; animation: rotateHint 2.4s ease-in-out infinite; }
+@keyframes rotateHint {
+  0%, 20% { transform: rotate(0deg); }
+  55%, 75% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+#orientGate .big-btn { width: 100%; }
+#orientGate .btn { width: 100%; }
+
+/* ---------- V2：调试数据面板 ---------- */
+#debugPanel { position: absolute; left: 8px; top: 104px; z-index: 30; margin: 0;
+  font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #b7f5c8;
+  background: rgba(4,10,16,.82); border: 1px solid #1d3b2a; border-radius: 8px;
+  padding: 6px 8px; white-space: pre; pointer-events: none; max-width: 46%; }
+#flight.portraitUI #debugPanel { top: 108px; left: 6px; max-width: 60%; font-size: 11px; }
