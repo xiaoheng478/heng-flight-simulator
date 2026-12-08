@@ -29,7 +29,7 @@
       <div class="logo-mark big">✈</div>
       <h1>HENG FLIGHT SIMULATOR</h1>
       <p class="subtitle">珩の全球飞行模拟器</p>
-      <p class="version">版本 HFS V1.0 · build 2026-12-07 r7</p>
+      <p class="version">版本 HFS V1.1 · build 2026-12-08 r9</p>
     </header>
     <nav class="menu-grid">
       <button class="btn primary big-btn" id="btnQuick">▶ 快速开始</button>
@@ -48,6 +48,7 @@
     <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>自定义飞行</h2></header>
     <div class="panel-body">
       <h3>飞机</h3><div id="selAircraft" class="card-row"></div>
+      <div id="customSpec" class="spec-table"></div>
       <h3>机场</h3><div id="selAirport" class="card-row"></div>
       <h3>跑道</h3><div id="selRunway" class="card-row"></div>
       <h3>天气</h3><div id="selWeather" class="card-row"></div>
@@ -71,9 +72,21 @@
       <div id="hangarList" class="card-row"></div>
       <div class="preview-wrap">
         <canvas id="hangarCanvas" width="640" height="360"></canvas>
-        <p class="preview-tip">拖动可旋转观察</p>
+        <p class="preview-tip" id="previewTip">拖动可旋转观察</p>
       </div>
+      <p class="note hidden" id="previewNote">当前浏览器禁用 WebGL，3D 预览已隐藏（机型切换与性能参数照常可用，不影响飞行）。</p>
       <div id="hangarSpecs" class="spec-table"></div>
+    </div>
+  </section>
+
+  <!-- 机场选择 -->
+  <section id="panel-airports" class="screen panel hidden">
+    <header class="panel-head"><button class="btn small back" data-back>← 返回</button><h2>机场选择</h2></header>
+    <div class="panel-body">
+      <div id="airportList" class="card-row"></div>
+      <div id="airportDetail"></div>
+      <p class="note">经纬度、海拔与跑道数据为公开航空资料（AIP / 机场公开数据）；建筑与地形为程序化简化模型，跑道方向、长度、宽度按真实数据建模。</p>
+      <button class="btn primary big-btn" id="btnFlyThisAirport">用所选机场起飞 →</button>
     </div>
   </section>
 
@@ -93,6 +106,15 @@
         <input type="range" id="sens" min="50" max="180" value="100">
       </div>
       <label class="check-row"><input type="checkbox" id="chkGauges" checked> 显示仪表组</label>
+      <h3>声音</h3>
+      <label class="check-row"><input type="checkbox" id="chkSound" checked> 音效（发动机、接地点地声、按钮反馈）</label>
+      <label class="check-row"><input type="checkbox" id="chkAlerts" checked> 警报音（失速警告、起落架警告、燃油不足）</label>
+      <h3>单位</h3>
+      <div class="card-row" id="selUnits">
+        <button class="btn chip" data-u="imperial">英制（kt / ft / kg）</button>
+        <button class="btn chip" data-u="metric">公制（km/h / m / kg）</button>
+      </div>
+      <p class="note">单位切换实时作用于飞行 HUD 与仪表盘。</p>
     </div>
   </section>
 
@@ -102,6 +124,7 @@
     <div class="panel-body">
       <div id="recordList"></div>
       <div id="recordDetail" class="hidden"></div>
+      <button class="btn danger" id="btnClearRecords">清空全部记录</button>
     </div>
   </section>
 
@@ -150,6 +173,19 @@
         <button class="btn big-btn" id="btnRestart">重置飞行</button>
         <button class="btn big-btn" id="btnQuitSave">保存记录并退出</button>
         <button class="btn big-btn danger" id="btnQuit">不保存退出</button>
+        <div class="pause-sub">
+          <h4>实时设置</h4>
+          <div class="slider-row"><label>操控灵敏度 <span id="pauseSensVal"></span></label>
+            <input type="range" id="pauseSens" min="50" max="180" value="100"></div>
+          <div class="card-row" id="pauseQuality">
+            <button class="btn chip" data-q="low">低</button>
+            <button class="btn chip" data-q="medium">中</button>
+            <button class="btn chip" data-q="high">高</button>
+          </div>
+          <label class="check-row"><input type="checkbox" id="pauseGauges" checked> 显示仪表组</label>
+          <label class="check-row"><input type="checkbox" id="pauseSound" checked> 音效</label>
+        </div>
+        <details class="pause-help"><summary>操作帮助（键位与触控说明）</summary><div id="pauseHelpText"></div></details>
       </div>
     </div>
 

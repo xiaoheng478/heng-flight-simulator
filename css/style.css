@@ -5,6 +5,8 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
 #app { height: 100%; }
 .hidden { display: none !important; }
 .screen { height: 100%; overflow-y: auto; }
+/* 结算页在 #app 之外（#flight 为 fixed），必须自身固定铺满，否则被推到视口下方形成黑屏 */
+#results { position: fixed; inset: 0; z-index: 40; }
 
 /* ---------- 菜单 ---------- */
 #menu { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
@@ -71,7 +73,8 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
 
 /* ---------- 加载 ---------- */
 .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(6,10,15,.88); display: flex; align-items: center; justify-content: center; }
-.load-box { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px; width: min(420px, 92vw); text-align: center; }
+.load-box { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px 22px; width: min(460px, 94vw);
+  max-height: 92vh; overflow-y: auto; text-align: center; }
 .load-title { font-size: 20px; font-weight: 800; letter-spacing: 1px; }
 .load-bar { width: 100%; height: 8px; background: #1a2836; border-radius: 4px; overflow: hidden; }
 #loadFill { height: 100%; width: 0%; background: #2f83c5; transition: width .3s; }
@@ -165,3 +168,60 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
   left: 50%; bottom: calc(var(--gh) + 214px + env(safe-area-inset-bottom));
   padding: 11px 18px; font-size: 15px;
 }
+
+/* ---------- 暂停菜单补充：实时设置 + 操作帮助 ---------- */
+.pause-sub { width: 100%; margin-top: 6px; padding-top: 12px; border-top: 1px solid #22374d; text-align: left; display: flex; flex-direction: column; gap: 10px; }
+.pause-sub h4 { color: #9fd0ff; font-size: 14px; }
+.pause-sub .slider-row label { font-size: 13.5px; }
+.pause-sub .card-row .btn.chip { flex: 1; }
+.pause-help { width: 100%; text-align: left; font-size: 13.5px; color: #b8cbdd; }
+.pause-help summary { cursor: pointer; color: #9fd0ff; padding: 6px 0; }
+.pause-help table { border-collapse: collapse; width: 100%; }
+.pause-help td { border-bottom: 1px solid #1d2f42; padding: 3px 6px 3px 0; line-height: 1.5; }
+.pause-help td:first-child { color: #ffd34d; white-space: nowrap; }
+
+/* 暂停菜单：竖屏/横屏都要能完整看到实时设置与操作帮助，故整体压缩并允许内部滚动 */
+#pauseMenu .load-box { gap: 9px; padding: 16px 18px; max-height: 100%; overflow-y: auto; }
+#pauseMenu .big-btn { padding: 9px 0; font-size: 15px; }
+#pauseMenu .pause-sub { gap: 7px; margin-top: 2px; padding-top: 9px; }
+#pauseMenu .pause-sub h4 { font-size: 13px; }
+#pauseMenu .pause-help { font-size: 12.5px; }
+
+/* ---------- 机场选择详情 ---------- */
+#airportDetail { display: flex; flex-direction: column; gap: 12px; }
+#airportDetail h3 { font-size: 15px; color: #9fd0ff; }
+.apt-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.apt-meta .cell { background: #101a26; border: 1px solid #22374d; border-radius: 10px; padding: 9px 12px; font-size: 13.5px; }
+.apt-meta .cell span { color: #71879c; display: block; font-size: 12px; }
+.apt-meta .cell b { color: #9fd0ff; font-variant-numeric: tabular-nums; }
+.rwy-table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: #101a26; border: 1px solid #22374d; border-radius: 12px; overflow: hidden; }
+.rwy-table th, .rwy-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #1d2f42; }
+.rwy-table th { color: #9fd0ff; font-weight: 600; background: #0d1824; }
+.rwy-table tr.sel-row td { background: #14304a; }
+
+/* ---------- 浅色主题（URL ?theme=light 生效；仅作用于菜单/面板，飞行 HUD 保持深色） ---------- */
+body.theme-light { background: #eef3f8; color: #16232f; }
+body.theme-light #menu { background: radial-gradient(1200px 600px at 50% -10%, #dce9f7 0%, #eef3f8 60%); }
+body.theme-light .panel { background: linear-gradient(180deg, #f6f9fc, #e7eef6); }
+body.theme-light .panel-head { background: rgba(246,249,252,.94); border-bottom-color: #c2d3e2; }
+body.theme-light .panel-head h2, body.theme-light .menu-head h1 { color: #12202c; }
+body.theme-light .subtitle { color: #2b6ea8; }
+body.theme-light .version, body.theme-light .menu-tip, body.theme-light .note,
+body.theme-light .card .s, body.theme-light .empty-tip, body.theme-light .preview-tip { color: #5d7183; }
+body.theme-light .btn { background: #ffffff; color: #16232f; border-color: #b7cbdd; }
+body.theme-light .btn:hover { background: #eaf1f8; }
+body.theme-light .btn.primary { background: #1a6fbd; color: #fff; border-color: #155c9c; }
+body.theme-light .btn.chip.sel, body.theme-light .card.sel { background: #d7e9fb; border-color: #1a6fbd; }
+body.theme-light .card, body.theme-light .spec-table, body.theme-light .rec-item,
+body.theme-light .apt-meta .cell, body.theme-light .rwy-table,
+body.theme-light #resultItems, body.theme-light #resultEvents { background: #ffffff; border-color: #c2d3e2; color: #16232f; }
+body.theme-light .spec-table b, body.theme-light .apt-meta .cell b, body.theme-light .panel-body h3,
+body.theme-light .help-text h4, body.theme-light .rec-item .score { color: #1a5f9e; }
+body.theme-light .spec-table .row, body.theme-light .help-text td,
+body.theme-light .rwy-table td, body.theme-light .rwy-table th { border-color: #dbe5ef; }
+body.theme-light .rwy-table th { background: #eaf1f8; color: #1a5f9e; }
+body.theme-light .rwy-table tr.sel-row td { background: #d7e9fb; }
+body.theme-light .help-text { color: #2b3d4d; }
+body.theme-light .overlay { background: rgba(236,242,248,.94); }
+body.theme-light .load-bar { background: #d3dfea; }
+body.theme-light .load-title { color: #12202c; }

@@ -4,6 +4,9 @@ const DEFAULTS = {
   quality: 'medium',       // low | medium | high
   sensitivity: 1.0,        // 0.5 .. 1.8 触控/键盘灵敏度
   showGauges: true,
+  sound: true,             // 音效（发动机/接地/按钮）
+  alerts: true,            // 警报音（失速/起落架/低油量）
+  units: 'imperial',       // imperial = kt/ft · metric = km/h/m
 };
 
 export function loadSettings() {

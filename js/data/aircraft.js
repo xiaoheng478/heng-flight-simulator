@@ -36,6 +36,10 @@ export const AIRCRAFT = [
     gearFixed: true,       // 固定起落架
     flapSteps: [0, 10, 20, 30],
     prop: true,
+    takeoffRollM: 300,     // 海平面、MTOW 起飞滑跑距离量级（POH）
+    climbFpm: 700,         // 海平面爬升率量级（POH）
+    cruiseNote: '122 kt TAS（真空速，巡航功率 55%）',
+    sourceText: '数据来源：Cessna 172S POH 公开数据（最大起飞重量、空重、可用燃油 53 US gal、IO-360-L2A 180 hp、Vs1/Vs0、起飞滑跑距离、爬升率）。速度与推力为公开规格值，游戏内气动系数按公开极曲线估算。',
   },
   {
     id: 'b738',
@@ -68,6 +72,10 @@ export const AIRCRAFT = [
     gearFixed: false,
     flapSteps: [0, 1, 5, 15, 30, 40],
     prop: false,
+    takeoffRollM: 2200,    // MTOW、海平面、Flap 5 起飞滑跑量级
+    climbFpm: 1800,        // 海平面爬升率量级
+    cruiseNote: '450 kt TAS（约 M0.78，巡航高度 35,000 ft）',
+    sourceText: '数据来源：Boeing 737-800 公开规格（MTOW 79,015 kg、OEW 41,413 kg、燃油 26,020 L、2×CFM56-7B26 每台 27,300 lbf、VMO 340 kt、起飞滑跑与爬升率为公开手册量级）。',
   },
 ];
 

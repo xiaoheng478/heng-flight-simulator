@@ -257,6 +257,15 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
 
   return {
     scene, sun,
+    // 飞行中实时切换画质：阴影开关 + 雾距离 + 云密度
+    setQuality(q) {
+      if (!q) return;
+      sun.castShadow = !!q.shadows;
+      if (scene.fog) scene.fog.far = Math.min(visM, q.far);
+      clouds.children.forEach((c, i) => {
+        c.visible = q.groundDetail >= 1 || i % 2 === 0;
+      });
+    },
     update(dt, focusPos) {
       if (sun.castShadow && focusPos) {
         sun.position.set(focusPos.x + skyConf.sunPos[0] * 0.12, skyConf.sunPos[1] * 0.12, focusPos.z + skyConf.sunPos[2] * 0.12);

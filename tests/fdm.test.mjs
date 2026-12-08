@@ -53,10 +53,17 @@ console.log('[2] 驻车刹车保持静止');
 // ---------- 3. 起落架/襟翼作动 ----------
 console.log('[3] 起落架收放与襟翼行程');
 {
+  // WOW 地面安全锁：地面强制收轮应被拒绝
+  const g = mkFlight('b738', 'klax');
+  g.gearTarget = 0;
+  run(g, ctl0(), 6);
+  check('地面 WOW 锁：禁止收起落架', g.gearPos > 0.9 && g.gearTarget === 1, `gearPos=${g.gearPos.toFixed(2)} target=${g.gearTarget}`);
+  // 离地后才允许收放
   const st = mkFlight('b738', 'klax');
+  st.onGround = false; st.pos.y = 300;
   st.gearTarget = 0; st.flapTarget = 30;
   run(st, ctl0(), 8);
-  check('起落架 8 秒内收起', st.gearPos < 0.05, `gearPos=${st.gearPos.toFixed(2)}`);
+  check('离地后起落架 8 秒内收起', st.gearPos < 0.05, `gearPos=${st.gearPos.toFixed(2)}`);
   check('襟翼到达 30°', Math.abs(st.flapPos - 30) < 1, `flap=${st.flapPos.toFixed(1)}`);
 }
 // ---------- 4. 燃油消耗与耗尽停车 ----------

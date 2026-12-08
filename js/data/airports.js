@@ -12,8 +12,8 @@ export const AIRPORTS = [
     sceneKind: 'simplified',
     terrain: 'inland', // 内陆平原
     runways: [
-      { id: '02L', headingDeg: 23, lengthM: 3800, widthM: 60, surface: '混凝土' },
-      { id: '01', headingDeg: 12, lengthM: 3600, widthM: 45, surface: '混凝土' },
+      { id: '02L', headingDeg: 23, lengthM: 3800, widthM: 60, surface: '混凝土', startOffsetM: 70 },
+      { id: '01', headingDeg: 12, lengthM: 3600, widthM: 45, surface: '混凝土', startOffsetM: 70 },
     ],
   },
   {
@@ -25,8 +25,8 @@ export const AIRPORTS = [
     sceneKind: 'simplified',
     terrain: 'coastal', // 海岸：跑道南侧为海面
     runways: [
-      { id: '07L', headingDeg: 73, lengthM: 3800, widthM: 60, surface: '沥青' },
-      { id: '07R', headingDeg: 73, lengthM: 3800, widthM: 60, surface: '沥青' },
+      { id: '07L', headingDeg: 73, lengthM: 3800, widthM: 60, surface: '沥青', startOffsetM: 70 },
+      { id: '07R', headingDeg: 73, lengthM: 3800, widthM: 60, surface: '沥青', startOffsetM: 70 },
     ],
   },
   {
@@ -38,8 +38,8 @@ export const AIRPORTS = [
     sceneKind: 'simplified',
     terrain: 'coastal-west', // 海岸：跑道西侧为海面
     runways: [
-      { id: '24L', headingDeg: 236, lengthM: 3135, widthM: 46, surface: '混凝土' },
-      { id: '25R', headingDeg: 251, lengthM: 3382, widthM: 61, surface: '混凝土' },
+      { id: '24L', headingDeg: 236, lengthM: 3135, widthM: 46, surface: '混凝土', startOffsetM: 70 },
+      { id: '25R', headingDeg: 251, lengthM: 3382, widthM: 61, surface: '混凝土', startOffsetM: 70 },
     ],
   },
 ];

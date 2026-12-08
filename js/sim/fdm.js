@@ -82,6 +82,35 @@ export function getBasis(st) {
   return { f, r, u };
 }
 
+// 跑道局部系（-Z 为跑道方向）中的航向基向量：
+// pos/vel 全部按跑道局部系积分，heading 仍是绝对航向，两者差一个跑道航向。
+export function getLocalBasis(st) {
+  const psi = (st.heading - st.rwy.headingDeg) * D2R, th = st.pitch * D2R, ph = st.roll * D2R;
+  return basisFrom(psi, th, ph);
+}
+function basisFrom(psi, th, ph) {
+  const fh = { x: Math.sin(psi), y: 0, z: -Math.cos(psi) };
+  const rh = { x: Math.cos(psi), y: 0, z: Math.sin(psi) };
+  const uh = { x: rh.y * fh.z - rh.z * fh.y, y: rh.z * fh.x - rh.x * fh.z, z: rh.x * fh.y - rh.y * fh.x };
+  const f = {
+    x: fh.x * Math.cos(th) + uh.x * Math.sin(th),
+    y: fh.y * Math.cos(th) + uh.y * Math.sin(th),
+    z: fh.z * Math.cos(th) + uh.z * Math.sin(th),
+  };
+  const r = {
+    x: rh.x * Math.cos(ph) - uh.x * Math.sin(ph),
+    y: rh.y * Math.cos(ph) - uh.y * Math.sin(ph),
+    z: rh.z * Math.cos(ph) - uh.z * Math.sin(ph),
+  };
+  const u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
+  return { f, r, u };
+}
+// 世界风矢量（x=东，z=南）转到跑道局部系
+function windToLocal(wv, headingDeg) {
+  const h = headingDeg * D2R, c = Math.cos(h), sn = Math.sin(h);
+  return { x: wv.x * c - wv.z * sn, z: wv.x * sn + wv.z * c, speedMs: wv.speedMs, fromDeg: wv.fromDeg };
+}
+
 function logEvent(st, text) {
   st.stats.events.push({ t: Math.round(st.stats.totalTime), text });
 }
@@ -121,12 +150,14 @@ function stepOnce(st, ctl, dt) {
   const flapRate = 6;
   st.flapPos += clamp(st.flapTarget - st.flapPos, -flapRate * dt, flapRate * dt);
   if (!ac.gearFixed) {
+    // 重量-on-轮（WOW）安全锁：地面未离地时起落架不可收起
+    if (st.onGround && st.gearTarget < 1) { st.gearTarget = 1; st.wowLocked = true; }
     const gStep = dt / 6;
     st.gearPos += clamp(st.gearTarget - st.gearPos, -gStep, gStep);
   } else st.gearPos = 1;
 
   // --- 风 / 相对气流 / 大气 ---
-  const wv = windVector(st.wx, st.windDirDeg, st.t);
+  const wv = windToLocal(windVector(st.wx, st.windDirDeg, st.t), st.rwy.headingDeg);
   const va = { x: st.vel.x - wv.x, y: st.vel.y, z: st.vel.z - wv.z };
   const V = Math.hypot(va.x, va.y, va.z);
   const altMsl = st.ap.elevM + st.pos.y;
@@ -134,22 +165,8 @@ function stepOnce(st, ctl, dt) {
   const m = massKg(st);
   const W = m * G;
 
-  // --- 机体系基向量 ---
-  const psi = st.heading * D2R, th = st.pitch * D2R, ph = st.roll * D2R;
-  const fh = { x: Math.sin(psi), y: 0, z: -Math.cos(psi) };
-  const rh = { x: Math.cos(psi), y: 0, z: Math.sin(psi) };
-  const uh = { x: rh.y * fh.z - rh.z * fh.y, y: rh.z * fh.x - rh.x * fh.z, z: rh.x * fh.y - rh.y * fh.x };
-  const f = {
-    x: fh.x * Math.cos(th) + uh.x * Math.sin(th),
-    y: fh.y * Math.cos(th) + uh.y * Math.sin(th),
-    z: fh.z * Math.cos(th) + uh.z * Math.sin(th),
-  };
-  const r = {
-    x: rh.x * Math.cos(ph) - uh.x * Math.sin(ph),
-    y: rh.y * Math.cos(ph) - uh.y * Math.sin(ph),
-    z: rh.z * Math.cos(ph) - uh.z * Math.sin(ph),
-  };
-  const u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
+  // --- 机体系基向量（跑道局部系） ---
+  const { f, r, u } = getLocalBasis(st);
 
   // --- 迎角 / 侧滑 ---
   let alpha = st.onGround ? st.pitch : 0, beta = 0;
@@ -244,9 +261,8 @@ function stepOnce(st, ctl, dt) {
     st.pos.y = 0;
     const sink = -st.vel.y;
     const gsKt = Math.hypot(st.vel.x, st.vel.z) / KT;
-    const hdgR = st.rwy.headingDeg * D2R;
-    const latDev = st.pos.x * Math.cos(hdgR) + st.pos.z * Math.sin(hdgR);
-    const alongM = st.pos.x * Math.sin(hdgR) - st.pos.z * Math.cos(hdgR);
+    const latDev = st.pos.x;          // 局部系：x 即横向偏差
+    const alongM = -st.pos.z;         // 局部系：-z 为沿跑道距离
     st.stats.touchdown = { sinkMs: sink, speedKt: gsKt, latDevM: latDev, distFromThresholdM: alongM, atTime: st.stats.totalTime };
     const gearDown = st.gearPos > 0.9;
     if (!gearDown) {
@@ -292,7 +308,7 @@ function stepGround(st, ctl, dt, P) {
   // 轮胎侧向约束：地面速度方向向机头方向对齐
   if (gndSpd > 0.1) {
     const curDir = Math.atan2(st.vel.x, -st.vel.z);
-    const wantDir = st.heading * D2R;
+    const wantDir = (st.heading - st.rwy.headingDeg) * D2R;
     let diff = wantDir - curDir;
     while (diff > Math.PI) diff -= 2 * Math.PI;
     while (diff < -Math.PI) diff += 2 * Math.PI;
@@ -300,7 +316,8 @@ function stepGround(st, ctl, dt, P) {
     st.vel.x = Math.sin(nd) * gndSpd;
     st.vel.z = -Math.cos(nd) * gndSpd;
   }
-  const fwdX = Math.sin(st.heading * D2R), fwdZ = -Math.cos(st.heading * D2R);
+  const relH = (st.heading - st.rwy.headingDeg) * D2R;
+  const fwdX = Math.sin(relH), fwdZ = -Math.cos(relH);
   const fwdSpd = st.vel.x * fwdX + st.vel.z * fwdZ;
   const normalF = Math.max(0, W - lift);
   let aFwd = thrust / m;

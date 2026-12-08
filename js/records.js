@@ -24,6 +24,10 @@ export function deleteRecord(id) {
   try { localStorage.setItem(KEY, JSON.stringify({ version: 1, records })); } catch { /* ignore */ }
 }
 
+export function clearRecords() {
+  try { localStorage.setItem(KEY, JSON.stringify({ version: 1, records: [] })); } catch { /* ignore */ }
+}
+
 export function buildRecord(st, result) {
   const s = st.stats;
   return {
