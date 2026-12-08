@@ -28,7 +28,7 @@ export function isaDensity(altMslM) {
   return 1.225 * Math.pow(1 - 2.2558e-5 * h, 4.256);
 }
 
-export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset, windDirDeg }) {
+export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset, windDirDeg, assist = 1 }) {
   const eng = createEngine(aircraft, fuelKg);
   const payloadKg = aircraft.id === 'c172' ? 170 : 15400;
   return {
@@ -37,7 +37,9 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
     pos: { x: 0, y: 0, z: -70 },        // 出生点在跑道入口内 70 m，整机落在跑道面上；y = 离地高度 AGL（米）
     vel: { x: 0, y: 0, z: 0 },        // 对地速度
     pitch: 0, roll: 0, heading: runway.headingDeg,
-    pitchRate: 0, rollRate: 0,
+    pitchRate: 0, rollRate: 0, yawRate: 0,
+    assist: clamp(assist, 0, 2),      // 飞行辅助等级：0 关闭 / 1 标准 / 2 强
+    disturb: { roll: 0, yaw: 0 },      // 记录最近一次“非操纵”扰动量（供调试面板解释偏移来源）
     onGround: true,
     gearPos: 1, gearTarget: 1,
     flapPos: 0, flapTarget: 0,
@@ -234,15 +236,30 @@ function stepOnce(st, ctl, dt) {
     if (stalled) pitchAcc -= 13;
   }
   st.pitchRate = clamp(st.pitchRate + pitchAcc * dt, -40, 40);
-  let rollAcc = ctl.aileron * maxRollRate * (0.2 + 0.8 * eff) - st.rollRate * 2.6
-    - st.roll * (st.onGround ? 4 : 0.06);
+
+  // --- 滚转稳定性（上反角效应 + 辅助） ---
+  // 真实飞机的机翼上反角会提供恢复力矩：松开压杆后坡度自然衰减到 0，
+  // 而不是像旧版那样只剩 0.06 的微弱阻尼、带着 1° 坡度一直盘旋。
+  // 系数取“满舵仍能压到 30° 以上坡度”的量级：过大反而压不出坡度、转弯迟钝
+  const dihedral = 0.8 + st.assist * 0.45;              // 1/deg：坡度恢复力矩（上反角效应）
+  const rollDamp = 2.9 + st.assist * 0.35;               // 1/s：滚转阻尼
+  let rollAcc = ctl.aileron * maxRollRate * (0.2 + 0.8 * eff) - st.rollRate * rollDamp
+    - st.roll * (st.onGround ? 4 : dihedral * Math.min(1, eff));
+  // 强辅助额外抵消小坡度（等效自动配平），关闭辅助则完全靠气动
+  if (!st.onGround && st.assist >= 2 && Math.abs(ctl.aileron) < 0.02) rollAcc -= st.roll * 1.2;
   st.rollRate = clamp(st.rollRate + rollAcc * dt, -90, 90);
   st.pitch = clamp(st.pitch + st.pitchRate * dt, -32, 32);
   st.roll = clamp(st.roll + st.rollRate * dt, -82, 82);
   if (st.onGround) st.roll *= Math.max(0, 1 - 8 * dt);
+  st.disturb.roll = ctl.aileron === 0 ? st.roll : 0;     // 无输入时残留坡度即“非操纵因素”
   if (!st.onGround) {
     const turnRate = (G * Math.tan(clamp(st.roll, -75, 75) * D2R)) / Math.max(V, 12) * R2D;
-    st.heading = (st.heading + (turnRate + ctl.rudder * 2.2 * eff) * dt + 360) % 360;
+    // 偏航速率状态：方向舵产生偏航加速度，松舵后由偏航阻尼衰减（不再一次性写死航向）
+    // 偏航：方向舵产生偏航角加速度（满舵约 1.5°/s 稳定偏航率），松舵后由偏航阻尼收敛
+    const yawAcc = ctl.rudder * 4.0 * eff - st.yawRate * 2.6;
+    st.yawRate = clamp(st.yawRate + yawAcc * dt, -40, 40);
+    st.heading = (st.heading + (turnRate + st.yawRate) * dt + 360) % 360;
+    st.disturb.yaw = Math.abs(ctl.rudder) < 0.02 ? st.yawRate : 0;
   }
 
   if (st.onGround) {
@@ -392,5 +409,14 @@ function updateDerived(st) {
     fuelKg: st.eng.fuelKg, fuelFrac: fs.frac, fuelLow: fs.low, fuelEmpty: fs.empty,
     gearPos: st.gearPos, flapDeg: st.flapPos,
     massKg: massKg(st),
+    // 航迹角（对地，含风）：与航向不同即说明被侧风带走，而不是操纵残留
+    trackDeg: (Math.hypot(st.vel.x, st.vel.z) < 0.3
+      ? st.heading
+      : (Math.atan2(st.vel.x, -st.vel.z) / D2R + 360) % 360),
+    driftDeg: (Math.hypot(st.vel.x, st.vel.z) < 0.3
+      ? 0
+      : (((Math.atan2(st.vel.x, -st.vel.z) / D2R) - (st.heading - st.rwy.headingDeg) + 540) % 360) - 180),
+    yawRate: st.yawRate || 0,
+    assist: st.assist,
   };
 }

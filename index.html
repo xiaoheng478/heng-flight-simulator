@@ -9,6 +9,16 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✈️</text></svg>">
 </head>
 <body>
+<!-- 横屏引导（竖屏时显示；点按钮后尝试全屏 + 锁横屏，失败则保持竖屏专用排版） -->
+<div id="orientGate" class="overlay hidden">
+  <div class="orient-box">
+    <div class="rotate-icon" aria-hidden="true">📱</div>
+    <h2>ROTATE YOUR DEVICE</h2>
+    <p class="orient-hint">把手机横过来获得完整驾驶舱视野。若旋转后画面没有变化，请点下面的按钮进入全屏并尝试锁定横屏。</p>
+    <button class="btn primary big-btn" id="btnGoLandscape">开始飞行（横屏）</button>
+    <button class="btn" id="btnGateClose">先用竖屏玩</button>
+  </div>
+</div>
 <div id="app">
 
   <!-- 加载/错误覆盖层 -->
@@ -29,7 +39,7 @@
       <div class="logo-mark big">✈</div>
       <h1>HENG FLIGHT SIMULATOR</h1>
       <p class="subtitle">珩の全球飞行模拟器</p>
-      <p class="version">版本 HFS V1.1 · build 2026-12-08 r9</p>
+      <p class="version">版本 HFS V2.0 · build 2026-12-08 r10</p>
     </header>
     <nav class="menu-grid">
       <button class="btn primary big-btn" id="btnQuick">▶ 快速开始</button>
@@ -106,6 +116,13 @@
         <input type="range" id="sens" min="50" max="180" value="100">
       </div>
       <label class="check-row"><input type="checkbox" id="chkGauges" checked> 显示仪表组</label>
+      <h3>飞行辅助</h3>
+      <div class="card-row" id="selAssist">
+        <button class="btn chip" data-a="0">关闭</button>
+        <button class="btn chip" data-a="1">标准</button>
+        <button class="btn chip" data-a="2">强</button>
+      </div>
+      <p class="note">辅助只调节滚转回平与偏航阻尼的强度，不会把飞机“锁平”；关闭后完全靠气动稳定性飞行。</p>
       <h3>声音</h3>
       <label class="check-row"><input type="checkbox" id="chkSound" checked> 音效（发动机、接地点地声、按钮反馈）</label>
       <label class="check-row"><input type="checkbox" id="chkAlerts" checked> 警报音（失速警告、起落架警告、燃油不足）</label>
@@ -141,6 +158,7 @@
       <div class="hud-box" id="hudLeft"></div>
       <div class="hud-box right" id="hudRight"></div>
     </div>
+    <pre id="debugPanel" class="hidden"></pre>
     <div id="warnBanner" class="hidden"></div>
     <div id="toast" class="hidden"></div>
     <canvas id="gauges" width="920" height="170"></canvas>
@@ -184,6 +202,13 @@
           </div>
           <label class="check-row"><input type="checkbox" id="pauseGauges" checked> 显示仪表组</label>
           <label class="check-row"><input type="checkbox" id="pauseSound" checked> 音效</label>
+          <div class="chip-line"><span>飞行辅助</span>
+            <div class="card-row" id="pauseAssist">
+              <button class="btn chip" data-a="0">关</button>
+              <button class="btn chip" data-a="1">标准</button>
+              <button class="btn chip" data-a="2">强</button>
+            </div>
+          </div>
         </div>
         <details class="pause-help"><summary>操作帮助（键位与触控说明）</summary><div id="pauseHelpText"></div></details>
       </div>

@@ -110,7 +110,7 @@ function autoFly(acId, apId, opts = {}) {
       const target = (startHdg + 180) % 360;
       const err = wrapDeg(target - st.heading);
       const tr = Math.abs(err) > 12 ? 25 : 0;
-      ctl.aileron = Math.max(-1, Math.min(1, (tr - st.roll) * 0.06));
+      ctl.aileron = Math.max(-1, Math.min(1, (tr - st.roll) * 0.5));
       ctl.elevator = Math.max(-1, Math.min(1, (2 - st.pitch) * 0.12));
       if (Math.abs(err) <= 12) { turned = true; phase = 'descend'; }
     } else if (phase === 'descend') {
