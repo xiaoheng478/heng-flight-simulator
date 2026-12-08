@@ -323,7 +323,7 @@ function draw2D(st, d, dt) {
 
   // 跑道透视投影（相机高 ≈ 离地高度）
   const f = (H / 2) / Math.tan(31 * Math.PI / 180);
-  const camH = Math.max(1.1, N(st.pos.y) + 1.6);
+  const camH = Math.max(7.5, N(st.pos.y) + 7.5);   // 抬高视角，2D 里跑道和标线才读得出来
   const P = (lat, dist) => [f * lat / dist, f * camH / dist];
   const wHalf = Math.max(22, N(st.rwy && st.rwy.widthM, 60) / 2);
   const dNear = 1.2, dFar = 6000;
@@ -358,6 +358,15 @@ function draw2D(st, d, dt) {
     ctx.lineTo(p1[0] + w1, p1[1]); ctx.lineTo(p1[0] - w1, p1[1]);
     ctx.closePath(); ctx.fill();
   }
+  // 横向接缝线（每 200 m 一道），最近的一道飞快掠过，是最直接的动感来源
+  ctx.strokeStyle = 'rgba(255,255,255,.18)';
+  for (let a = 200; a <= 1600; a += 200) {
+    const l = P(-wHalf + 1.2, a), r = P(wHalf - 1.2, a);
+    if (l[1] < -40) continue;
+    ctx.lineWidth = Math.max(1, f * 0.35 / a);
+    ctx.beginPath(); ctx.moveTo(l[0], l[1]); ctx.lineTo(r[0], r[1]); ctx.stroke();
+  }
+
   // 两侧距离标记（每 300 m 一段），提供速度参考
   ctx.fillStyle = 'rgba(236,240,244,.85)';
   for (let m = 300; m <= 1800; m += 300) {
