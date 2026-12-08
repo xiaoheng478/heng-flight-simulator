@@ -90,7 +90,13 @@ let hangar = null;
 function startHangarPreview() {
   const cv = $('hangarCanvas');
   if (!hangar) {
-    const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+    let renderer = null;
+    try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); } catch (e) { renderer = null; }
+    if (!renderer) {
+      cv.style.display = 'none';
+      if (cv.parentElement) cv.parentElement.insertAdjacentHTML('beforeend', '<div class="note">当前浏览器禁用 WebGL，飞机库 3D 预览已隐藏（不影响飞行）</div>');
+      return;
+    }
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     renderer.setSize(640, 360, false);
     const scene = new THREE.Scene();
@@ -248,6 +254,139 @@ document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => show('me
 // ---------------- 飞行会话 ----------------
 let flight = null;
 let renderer = null;
+// 依次尝试多组 WebGL 参数（软件渲染/旧 WebView 常常只接受其中某一组），全失败才降级 2D
+function createWebGL() {
+  const opts = [
+    { antialias: true, powerPreference: 'high-performance' },
+    { antialias: false, powerPreference: 'default' },
+    { antialias: false, powerPreference: 'low-power', alpha: false, depth: true, stencil: false },
+    { antialias: false, alpha: false, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false },
+  ];
+  for (let i = 0; i < opts.length; i++) {
+    if (i > 0) {
+      // 上一次失败可能把画布上下文污染了，换一块新画布再试
+      const oldCv = $('gl');
+      if (oldCv) { const cv = oldCv.cloneNode(false); oldCv.replaceWith(cv); }
+    }
+    try {
+      const r = new THREE.WebGLRenderer({ canvas: $('gl'), ...opts[i] });
+      if (r && r.getContext && r.getContext()) return r;
+      if (r && r.dispose) r.dispose();
+    } catch (e) { /* 试下一组 */ }
+  }
+  return null;
+}
+let ctx2d = null;          // 2D 后备渲染上下文（浏览器禁用 WebGL 时使用）
+let camMode2D = 0;
+
+function initRender2D() {
+  try {
+    const cv = $('gl');
+    ctx2d = cv.getContext('2d', { alpha: false });
+    if (!ctx2d) return false;
+    cv.width = STAGE_W; cv.height = STAGE_H;
+    return true;
+  } catch (e) { ctx2d = null; return false; }
+}
+
+// ---- 2D 简化视图：透视投影跑道 + 姿态随动地平线，数据全部来自真实 FDM ----
+const N = (v, dflt = 0) => (Number.isFinite(v) ? v : dflt);
+function draw2D(st, d, dt) {
+  const cv = $('gl');
+  const ctx = ctx2d, W = cv.width, H = cv.height;
+  if (!ctx) return;
+  const gsMs = N(d.gsKt) * 0.5144;
+  if (flight) flight.gndScroll = (flight.gndScroll || 0) + gsMs * N(dt, 0.016);
+  const pitch = N(d.pitch), roll = N(d.roll), altFt = N(d.altFt);
+  const K = H / 62;                                  // 每度俯仰 ≈ 高度的 1.6%
+  const cy = H * 0.42;
+
+  // 天空
+  const hz = Math.min(0.9, Math.max(0.08, 0.55 - altFt / 22000));
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#3f7fc4');
+  sky.addColorStop(hz, '#a8d4f2');
+  sky.addColorStop(1, '#d9eefb');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.rotate(-roll * Math.PI / 180);
+  ctx.translate(0, pitch * K);
+
+  // 地面 + 远处雾带
+  ctx.fillStyle = '#5b7a49';
+  ctx.fillRect(-W * 1.5, 0, W * 3.0, H * 1.8);
+  ctx.fillStyle = 'rgba(160,196,170,.5)';
+  ctx.fillRect(-W * 1.5, -8, W * 3.0, 8);
+
+  // 跑道透视投影（相机高 ≈ 离地高度）
+  const f = (H / 2) / Math.tan(31 * Math.PI / 180);
+  const camH = Math.max(1.1, N(st.pos.y) + 1.6);
+  const P = (lat, dist) => [f * lat / dist, f * camH / dist];
+  const wHalf = Math.max(22, N(st.rwy && st.rwy.widthM, 60) / 2);
+  const dNear = 1.2, dFar = 6000;
+  const q = [P(-wHalf, dNear), P(wHalf, dNear), P(wHalf, dFar), P(-wHalf, dFar)];
+  ctx.beginPath();
+  ctx.moveTo(q[0][0], q[0][1]); ctx.lineTo(q[1][0], q[1][1]);
+  ctx.lineTo(q[2][0], q[2][1]); ctx.lineTo(q[3][0], q[3][1]);
+  ctx.closePath();
+  ctx.fillStyle = '#3d4952';
+  ctx.fill();
+
+  // 跑道边线
+  ctx.strokeStyle = 'rgba(242,246,250,.92)';
+  ctx.lineWidth = 3;
+  for (const sgn of [-1, 1]) {
+    const a1 = P(sgn * wHalf, dNear), a2 = P(sgn * wHalf, dFar);
+    ctx.beginPath(); ctx.moveTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]); ctx.stroke();
+  }
+
+  // 中线虚线：按地速滚动，透视缩放
+  const dashLen = 45, cycle = 82;
+  const phase = (flight ? flight.gndScroll : 0) % cycle;
+  ctx.fillStyle = 'rgba(246,249,251,.95)';
+  for (let i = 0; i < 46; i++) {
+    const d0 = i * cycle - phase + 9;
+    if (d0 < 26) continue;   // 近处那一段会糊成大白三角，跳过
+    const d1 = d0 + dashLen;
+    const p0 = P(0, d0), p1 = P(0, d1);
+    const w0 = Math.max(0.8, f * 1.1 / d0), w1 = Math.max(0.8, f * 1.1 / d1);
+    ctx.beginPath();
+    ctx.moveTo(p0[0] - w0, p0[1]); ctx.lineTo(p0[0] + w0, p0[1]);
+    ctx.lineTo(p1[0] + w1, p1[1]); ctx.lineTo(p1[0] - w1, p1[1]);
+    ctx.closePath(); ctx.fill();
+  }
+  // 两侧距离标记（每 300 m 一段），提供速度参考
+  ctx.fillStyle = 'rgba(236,240,244,.85)';
+  for (let m = 300; m <= 1800; m += 300) {
+    for (const sgn of [-1, 1]) {
+      const a1 = P(sgn * (wHalf - 2.2), m), a2 = P(sgn * (wHalf - 2.2), m + 90);
+      const wa = Math.max(0.7, f * 1.4 / m), wb = Math.max(0.7, f * 1.4 / (m + 90));
+      ctx.beginPath();
+      ctx.moveTo(a1[0] - wa, a1[1]); ctx.lineTo(a1[0] + wa, a1[1]);
+      ctx.lineTo(a2[0] + wb, a2[1]); ctx.lineTo(a2[0] - wb, a2[1]);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // 姿态零线参考
+  ctx.strokeStyle = 'rgba(255,255,255,.32)';
+  ctx.lineWidth = 1.5;
+  const lineY = cy + pitch * K;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 96, lineY); ctx.lineTo(W / 2 - 26, lineY);
+  ctx.moveTo(W / 2 + 26, lineY); ctx.lineTo(W / 2 + 96, lineY);
+  ctx.stroke();
+
+  ctx.font = '600 15px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,.68)';
+  ctx.textAlign = 'center';
+  ctx.fillText('2D 视图 · 本浏览器禁用 WebGL', W / 2, H > W ? H * 0.5 : 22);
+}
+
 // 全局共享输入控制器（UI 只绑定一次，跨飞行复用）
 const input = new InputController({
   sensitivity: settings.sensitivity,
@@ -262,8 +401,9 @@ function setLoad(pct, text) {
   $('loadBack').classList.add('hidden');
 }
 function loadError(msg) {
-  $('loadText').textContent = '初始化失败';
   const e = $('loadError');
+  if (!msg) { e.classList.add('hidden'); e.textContent = ''; return; }
+  $('loadText').textContent = '初始化失败';
   e.textContent = msg;
   e.classList.remove('hidden');
   $('loadBack').classList.remove('hidden');
@@ -275,20 +415,28 @@ async function startFlight() {
   try {
     setLoad(8, '正在初始化渲染器…');
     await frame();
-    if (!renderer) {
-      try {
-        renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' });
-      } catch (err) {
-        loadError('您的浏览器不支持 WebGL 或已禁用，无法运行飞行模拟器。请使用较新版本的 Chrome 浏览器重试。');
-        return;
+    if (!renderer && !ctx2d) {
+      renderer = createWebGL();
+      if (renderer) {
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
       }
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      if (!renderer) {
+        // 没有 WebGL：切 2D 简化视图，飞行物理/仪表/操控完全照旧，只是画面变成 2D
+        if (!initRender2D()) {
+          loadError('无法初始化任何渲染方式（WebGL 与 2D 都不可用），请换用 Chrome / Safari 打开。');
+          return;
+        }
+        loadError('');            // 清掉可能残留的错误框
+        toast('本浏览器禁用 WebGL，已自动切到 2D 简化视图（物理、仪表、操控完整可用）', 5200);
+      }
     }
     const qp = qualityParams(settings.quality);
-    renderer.setPixelRatio(qp.pixelRatio);
-    renderer.shadowMap.enabled = !!qp.shadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (renderer) {
+      renderer.setPixelRatio(qp.pixelRatio);
+      renderer.shadowMap.enabled = !!qp.shadows;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
 
     const ac = getAircraft(cfg.aircraftId);
     const ap = getAirport(cfg.airportId);
@@ -547,7 +695,8 @@ function loop(ts) {
     cam.lookAt(acPos.x, acPos.y, acPos.z);
   }
   flight.world.update(dtReal, acPos);
-  renderer.render(flight.world.scene, cam);
+  if (renderer) renderer.render(flight.world.scene, cam);
+  else if (ctx2d) draw2D(st, d, dtReal);
 
   // HUD（约 8Hz）
   if (now - flight.lastHud > 120) {
@@ -627,6 +776,7 @@ function resize() {
     fl.style.transform = 'none';
     stageScale = 1;
     if (renderer) renderer.setSize(vw, vh, false);
+  else if (ctx2d) { const cv = $('gl'); cv.width = Math.round(vw); cv.height = Math.round(vh); }
     if (flight && flight.cam) { flight.cam.aspect = vw / vh; flight.cam.updateProjectionMatrix(); }
   } else {
     // 横屏：固定 960×540 设计空间整体缩放（含少量留边，保证仪表不被拉变形）
@@ -639,6 +789,7 @@ function resize() {
     fl.style.top = '50%';
     fl.style.transform = `translate(-50%, -50%) scale(${s})`;
     if (renderer) renderer.setSize(STAGE_W, STAGE_H, false);
+    else if (ctx2d) { const cv = $('gl'); cv.width = STAGE_W; cv.height = STAGE_H; }
     if (flight && flight.cam) { flight.cam.aspect = STAGE_W / STAGE_H; flight.cam.updateProjectionMatrix(); }
   }
 }
