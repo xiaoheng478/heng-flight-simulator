@@ -25,6 +25,7 @@ import { controlLaw, LAW_LABELS, slew, authority, alphaProtect, loadProtect, ban
   stallResponse, pitchRateLimit } from './envelope.js';
 import { groundContact, impactLevel, groundPitchLimits } from './ground.js';
 import { gearMechanism, suspensionStep, wheelSpin, spinUp, compressionTarget } from './gear.js';
+import { terrainHeightAt } from './terrain.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -69,6 +70,7 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
     _stallLatch: false, _eo: null, _alpha: 0, _V: 0, _stalled: false,
     _nz: 1, _alphaCrit: 15, _excessLatch: false,
     phase: 'parked', phaseTime: 0, _tdHold: 0, _flapOverLatch: false,
+    terrainH: 0, agl: 0,      // V3.0：地形高度与真实离地高度（米）
     // ---- V2.1 操纵链/包线/起落架机械状态（渲染、仪表、音效共用） ----
     elevPos: 0, ailerPos: 0, rudPos: 0,      // 舵面实际位置（经作动器速率限制）
     law: 'direct', protAlpha: false, protLoad: false, protBank: false,
@@ -162,17 +164,35 @@ function rotateToward(v, t, maxAng) {
   };
 }
 
+// 跑道局部系 → 世界系（与渲染端同一旋转），查地形高度并刷新 AGL
+function updateTerrain(st) {
+  const th = -st.rwy.headingDeg * D2R;
+  const wx = st.pos.x * Math.cos(th) + st.pos.z * Math.sin(th);
+  const wz = st.pos.z * Math.cos(th) - st.pos.x * Math.sin(th);
+  st.terrainH = terrainHeightAt(wx, wz);
+  st.agl = st.pos.y - st.terrainH;
+}
+
 function stepOnce(st, ctl, dt) {
   const ac = st.ac;
   st.t += dt;
   st.stats.totalTime += dt;
   if (st.crashed) { st.vel.x = st.vel.y = st.vel.z = 0; return; }
 
+  // --- 地形高度 / 真实离地高度（V3.0）：pos 是跑道局部系，渲染时按跑道航向
+  // 旋到世界系（main.js 的 applyAxisAngle(UP, -heading)），这里做同一变换查地形 ---
+  updateTerrain(st);
+
   // --- 发动机与作动机构 ---
   const eo = stepEngine(ac, st.eng, ctl.throttle, dt);
   st._eo = eo;
-  const flapRate = 6;
-  st.flapPos += clamp(st.flapTarget - st.flapPos, -flapRate * dt, flapRate * dt);
+  // 襟翼收放速率：角度制机型 6°/s；A320 的 CONF 是档位制，约 2 秒/档（0.45 档/s）
+  const flapRate = ac.flapMode === 'conf' ? 0.45 : 6;
+  // 目标与实际位置都钳在本机型物理行程内：调用方传错目标（如把角度值传给
+  // 档位制机型）也不会把襟翼开出物理范围（V3.0 鲁棒性修复）
+  const flapMax = Math.max(...(ac.flapSteps || [0]));
+  const flapTgt = clamp(st.flapTarget || 0, 0, flapMax);
+  st.flapPos = clamp(st.flapPos + clamp(flapTgt - st.flapPos, -flapRate * dt, flapRate * dt), 0, flapMax);
   if (!ac.gearFixed) {
     // 重量-on-轮（WOW）安全锁：地面未离地时起落架不可收起
     if (st.onGround && st.gearTarget < 1) { st.gearTarget = 1; st.wowLocked = true; }
@@ -221,8 +241,8 @@ function stepOnce(st, ctl, dt) {
     + flapFrac * 0.045
     + (!ac.gearFixed ? 0.021 * st.gearPos : 0);
   cd *= st.wx.cdFactor;
-  if (st.pos.y < ac.wingSpanM && st.pos.y >= 0) {           // 地面效应
-    const ge = 0.72 + 0.28 * (st.pos.y / ac.wingSpanM);
+  if (st.agl < ac.wingSpanM && st.agl >= 0) {           // 地面效应（按真实离地高度）
+    const ge = 0.72 + 0.28 * (st.agl / ac.wingSpanM);
     cd = ac.cd0 + (cd - ac.cd0) * ge;
     cl *= 1.05;
   }
@@ -381,8 +401,9 @@ function stepOnce(st, ctl, dt) {
   st.pos.z += st.vel.z * dt;
 
   // --- 机体几何接触（V2.1）：由最低接触点决定接地，机头/机翼/机身不能穿地 ---
+  updateTerrain(st);   // 位置已积分，按新位置刷新地形/AGL 再判接触
   const contact = groundContact(ac, {
-    posY: st.pos.y, pitchDeg: st.pitch, rollDeg: st.roll, gearPos: st.gearPos,
+    posY: st.agl, pitchDeg: st.pitch, rollDeg: st.roll, gearPos: st.gearPos,
   });
   st.contactPoint = contact.point || null;
   if (!st.onGround && contact.touching) {
@@ -531,6 +552,8 @@ function updateDerived(st) {
     gsKt: Math.hypot(st.vel.x, st.vel.z) / KT,
     altMslM: altMsl,
     altFt: altMsl * 3.28084,
+    altAglM: st.agl || 0,          // V3.0：真实离地高度（地形之上）
+    terrainHM: st.terrainH || 0,   // V3.0：当前地形高度（相对机场标高面）
     vsMs: st.vel.y,
     vsFpm: st.vel.y * 196.85,
     heading: st.heading, pitch: st.pitch, roll: st.roll,

@@ -86,7 +86,11 @@ function autoFly(acId, apId, opts = {}) {
   const ac = st.ac;
   const ctl = ctl0();
   startEngine(st.eng); st.parkBrake = false;
-  st.flapTarget = ac.id === 'c172' ? 10 : 15;
+  // 襟翼目标必须用本机型的合法档位：A320 是 CONF 档位序号（1=CONF1），不是角度
+  const FLAP_TO = ac.id === 'a320' ? 1 : ac.id === 'c172' ? 10 : 15;
+  const FLAP_MID = ac.id === 'a320' ? 2 : ac.id === 'c172' ? 20 : 15;
+  const FLAP_FULL = ac.id === 'a320' ? 4 : 30;
+  st.flapTarget = FLAP_TO;
   const startHdg = st.heading;
   let phase = 'roll', turned = false, liftoffDist = 0, result = {};
   const dt = 1 / 60;
@@ -119,14 +123,14 @@ function autoFly(acId, apId, opts = {}) {
       if (d.iasKt > vref * 1.45) {
         // 先减速：收油门、保持高度，用襟翼/起落架增阻（喷气机能量管理）
         ctl.throttle = ac.engineKind === 'jet' ? 0 : 0.1;
-        if (d.iasKt < 250) st.flapTarget = ac.engineKind === 'jet' ? 15 : 20;
+        if (d.iasKt < 250) st.flapTarget = FLAP_MID;
         if (d.iasKt < vref * 1.55 && ac.gearFixed === false) st.gearTarget = 1;
         const tp = Math.max(-2, Math.min(6, (250 - agl) * 0.03));
         ctl.elevator = Math.max(-1, Math.min(1, (tp - st.pitch) * 0.12));
       } else {
         // 进近：带功率下降，低空拉平并收油门让飞机坐下去（否则地面效应浮着不落）
         if (ac.gearFixed === false) st.gearTarget = 1;
-        st.flapTarget = 30;
+        st.flapTarget = FLAP_FULL;
         ctl.throttle = agl > 25 ? (ac.engineKind === 'jet' ? 0.34 : 0.18) : (ac.engineKind === 'jet' ? 0.05 : 0.03);
         const tp = agl > 25 ? Math.max(-7, Math.min(2, -agl * 0.02)) : 4.5;
         ctl.elevator = Math.max(-1, Math.min(1, (tp - st.pitch) * 0.12));

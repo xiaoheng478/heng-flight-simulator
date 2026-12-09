@@ -1172,10 +1172,16 @@ function loop(ts) {
   }
   const d = st.derived;
   // 视觉量：襟翼角度（CONF 档位映射到角度）、减速板、起落架机械
-  const flapIdxNow = d.flapIdx || 0;
-  d.flapDegree = st.ac.flapMode === 'conf'
-    ? [0, 10, 15, 22, 35][Math.min(4, flapIdxNow)]
-    : (d.flapDeg || 0);
+  // CONF 机型：按襟翼实际位置（档位浮点值）在角度表里线性插值，
+  // 收放过程中翼面平滑转动，而不是跳到下一档角度（V3.0 修复）
+  if (st.ac.flapMode === 'conf') {
+    const table = [0, 10, 15, 22, 35];
+    const p = Math.min(4, Math.max(0, st.flapPos || 0));
+    const i0 = Math.floor(p), i1 = Math.min(4, i0 + 1);
+    d.flapDegree = table[i0] + (table[i1] - table[i0]) * (p - i0);
+  } else {
+    d.flapDegree = d.flapDeg || 0;
+  }
   d.speedbrake = !!(st.onGround && ((flight.input.ctl.brake || flight.input.brakeTouch) ||
     (st.stats.touchdown && (st.stats.totalTime - (st.stats.touchdownAt || 0)) < 3)));
   const { f, r, u } = getBasis(st);
@@ -1265,7 +1271,7 @@ function loop(ts) {
     gearWarn: gearWarnCheck(st), fuelLow: d.fuelLow,
     throttle: flight.input.ctl.throttle,
     gearTarget: st.gearTarget, ias: d.iasKt, gsKt: d.gsKt,
-    altAgl: st.pos.y, vsMs: d.vsMs,
+    altAgl: d.altAglM, vsMs: d.vsMs,
   }, dtReal);
   if (st.onGround && flight.wasOnGround === false && st.stats.touchdown) {
     audio.touchdown(st.stats.touchdown.sinkMs);
@@ -1309,7 +1315,7 @@ function loop(ts) {
       st.stats.vrCallout = true;
       toast(`达到抬轮速度 VR ${Math.round(d.vrKt)} kt —— 轻带杆离地`, 3000);
     }
-    if (d.phase === 'liftoff' && !st.ac.gearFixed && st.gearPos > 0.9 && st.pos.y > 80 && !tf.gearUp) {
+    if (d.phase === 'liftoff' && !st.ac.gearFixed && st.gearPos > 0.9 && (d.altAglM || 0) > 80 && !tf.gearUp) {
       tf.gearUp = true; toast('离地 80 m 以上：可以收起落架（G）', 3200);
     }
     if (d.phase === 'approach' && !st.stats.vrefCallout) {
@@ -1346,7 +1352,7 @@ function derivedReady(d) {
   return !!d && Number.isFinite(d.iasKt) && Number.isFinite(d.altFt) && Number.isFinite(d.heading);
 }
 function gearWarnCheck(st) {
-  return !st.ac.gearFixed && !st.onGround && st.gearPos < 0.9 && st.pos.y < 260 && st.derived.vsMs < 0.5;
+  return !st.ac.gearFixed && !st.onGround && st.gearPos < 0.9 && (st.derived.altAglM || 0) < 260 && st.derived.vsMs < 0.5;
 }
 
 function endFlight(stopped) {

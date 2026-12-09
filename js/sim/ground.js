@@ -37,7 +37,11 @@ function pointsFor(ac) {
     { id: 'engineR', dz: halfL * 0.12, dx: -S * 0.19, dy: gh * 0.28, gear: false },
     { id: 'wingtipL', dz: -halfL * 0.1, dx: S / 2, dy: gh * 0.62, gear: false },
     { id: 'wingtipR', dz: -halfL * 0.1, dx: -S / 2, dy: gh * 0.62, gear: false },
-    { id: 'tail', dz: -halfL * 0.95, dx: 0, dy: gh * 0.45, gear: false },
+    // 机尾点：后机身有上翘（upsweep），尾锥下缘离地远高于 0.45·gh——
+    // A320/B738 实际擦尾角约 11°，反推 dy ≈ tan(11°)×尾距 ≈ 0.85·gh 量级。
+    // V3.0 修复：旧值 0.45·gh 让飞机在地面俯仰上限（6°）内就"擦尾"，
+    // 离地瞬间被误判成机体触地坠毁。
+    { id: 'tail', dz: -halfL * 0.95, dx: 0, dy: gh * 0.85, gear: false },
     { id: 'belly', dz: 0, dx: 0, dy: 0.6, gear: false },
   ];
 }

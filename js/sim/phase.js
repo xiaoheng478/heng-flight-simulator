@@ -66,7 +66,8 @@ export function nextPhase(o) {
 export function updatePhase(st, dt, d) {
   if (!st.stats.phaseTimes) st.stats.phaseTimes = {};
   // 记录本次飞行到过的最高离地高度：刚离地时高度还很低，不能把它当成「进近/拉平」
-  st.phaseMaxAlt = Math.max(st.phaseMaxAlt || 0, st.pos.y);
+  // V3.0：用真实 AGL（地形之上），不再用相对机场标高面的 pos.y
+  st.phaseMaxAlt = Math.max(st.phaseMaxAlt || 0, st.agl != null ? st.agl : st.pos.y);
   // 接地瞬间保留 2 秒 "touchdown" 阶段，给玩家/报告一个明确的「刚接地」提示
   if (st._tdHold > 0) {
     st._tdHold -= dt;
@@ -75,7 +76,7 @@ export function updatePhase(st, dt, d) {
     return st.phase;
   }
   if (!st.stats.phaseLog) st.stats.phaseLog = [];
-  const altAgl = st.pos.y;
+  const altAgl = st.agl != null ? st.agl : st.pos.y;
   const next = nextPhase({
     onGround: st.onGround, gsKt: d.gsKt, vsFpm: d.vsFpm, altAglM: altAgl,
     wasAirborne: st.stats.wasAirborne, phase: st.phase, crashed: st.crashed,

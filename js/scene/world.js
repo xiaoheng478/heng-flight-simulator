@@ -3,6 +3,7 @@
 // 整个机场组按跑道航向旋转到世界系。跑道长度/宽度/编号来自真实机场数据；
 // 建筑为简化体块（场景精度标记：简化机场模型）。
 import * as THREE from '../../lib/three.module.min.js';
+import { HILLS } from '../sim/terrain.js';
 
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas');
@@ -216,10 +217,11 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   }
   scene.add(city);
   const hillMat = new THREE.MeshLambertMaterial({ color: 0x51663f });
-  for (let i = 0; i < 7; i++) {
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(1400 + Math.random() * 1600, 260 + Math.random() * 420, 7), hillMat);
-    const ang = -0.6 + i * 0.35;
-    hill.position.set(Math.sin(ang) * 11000, 0, -Math.cos(ang) * 11000 - 3000);
+  // V3.0：丘陵改用 sim/terrain.js 的确定数据（与物理地形碰撞同一份），
+  // 旧版随机生成导致"看到的山"与物理无关、且每次进游戏山都不一样。
+  for (const h of HILLS) {
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(h.r, h.h, 7), hillMat);
+    hill.position.set(h.x, h.h / 2, h.z);
     scene.add(hill);
   }
 

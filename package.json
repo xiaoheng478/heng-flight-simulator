@@ -1,11 +1,11 @@
 {
   "name": "heng-flight-simulator",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "description": "HENG FLIGHT SIMULATOR — 移动端优先的浏览器飞行模拟器（零构建静态站点 + Node 单元测试）",
   "scripts": {
-    "test": "node tests/fdm.test.mjs && node tests/straight.test.mjs && node tests/phase.test.mjs && node tests/physics.test.mjs",
+    "test": "node tests/fdm.test.mjs && node tests/straight.test.mjs && node tests/phase.test.mjs && node tests/physics.test.mjs && node tests/v3-acceptance.test.mjs",
     "test:fdm": "node tests/fdm.test.mjs",
     "test:straight": "node tests/straight.test.mjs",
     "test:phase": "node tests/phase.test.mjs",

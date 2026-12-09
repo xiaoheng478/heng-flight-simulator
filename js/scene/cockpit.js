@@ -224,7 +224,11 @@ export function buildCockpit(ac) {
     }
     const thr = ctl ? ctl.throttle : 0;
     throttles.forEach((t, i) => { t.rotation.x = (thr * 0.55 - 0.15) + (i ? 0.008 : 0); });
-    flapLever.rotation.x = -(d.flapPos || 0) * 0.16;
+    // 襟翼杆按实际襟翼位置（归一化）摆动：旧版读 d.flapPos（derived 里没有此字段，
+    // 杆子从来不动）；且角度制机型若按度数直乘会转过头（V3.0 修复）
+    const fMax = Math.max(...(st.ac.flapSteps || [1]));
+    const fNorm = Math.min(1, Math.max(0, (st.flapPos || 0) / (fMax || 1)));
+    flapLever.rotation.x = -fNorm * 0.9;
     spdLever.rotation.x = d.speedbrake ? -0.5 : 0;
     stick.rotation.x = -(d.elevPos || 0) * 0.20;
     stick.rotation.z = -(d.ailerPos || 0) * 0.18;

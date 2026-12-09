@@ -23,11 +23,17 @@ function cylY(rt, rb, h, mat, seg = 16) {
 }
 function wheelMesh(r, width, M) {
   const g = new THREE.Group();
-  const tire = cylY(r, r, width, M.tire, 18); tire.rotation.z = Math.PI / 2; g.add(tire);
-  const hub = cylY(r * 0.55, r * 0.55, width * 1.02, M.hub, 14); hub.rotation.z = Math.PI / 2; g.add(hub);
+  // 轮胎/轮毂/刹车盘放进独立的 spin 组：轮轴沿 X，滚动只转 spin.rotation.x。
+  // （V3.0 修复：旧版把自转角写在带静态 rotation.y/z 的外层组上，欧拉角合成后
+  // 轮胎是"翻滚"而不是"滚动"。）
+  const spin = new THREE.Group();
+  const tire = cylY(r, r, width, M.tire, 18); tire.rotation.z = Math.PI / 2; spin.add(tire);
+  const hub = cylY(r * 0.55, r * 0.55, width * 1.02, M.hub, 14); hub.rotation.z = Math.PI / 2; spin.add(hub);
   // 轮毂螺栓/刹车盘细节
   const disc = cylY(r * 0.42, r * 0.42, width * 0.6, M.darkMetal, 12);
-  disc.rotation.z = Math.PI / 2; g.add(disc);
+  disc.rotation.z = Math.PI / 2; spin.add(disc);
+  g.add(spin);
+  g.userData.spin = spin;
   g.userData.radius = r;
   return g;
 }
@@ -247,11 +253,10 @@ function buildGearRig(ac, M, kind, side, dims) {
   // 轮组
   const wheels = [];
   if (kind === 'nose') {
-    // 前轮：左右各一
+    // 前轮：左右各一（轮轴沿 X，与 wheelMesh 内部朝向一致，不再加静态旋转）
     for (const s of [-1, 1]) {
       const w = wheelMesh(wheelR, wheelR * 0.9, M);
       w.position.set(s * wheelR * 0.95, -legLen - wheelR * 0.05, 0);
-      w.rotation.y = Math.PI / 2;
       pivot.add(w); wheels.push(w);
     }
   } else {
@@ -259,7 +264,6 @@ function buildGearRig(ac, M, kind, side, dims) {
     for (const dz of [-wheelR * 1.05, wheelR * 1.05]) {
       const w = wheelMesh(wheelR, wheelR * 0.9, M);
       w.position.set(0, -legLen - wheelR * 0.05, dz);
-      w.rotation.z = Math.PI / 2;
       pivot.add(w); wheels.push(w);
     }
   }
@@ -447,7 +451,9 @@ export function buildAircraftModel(ac) {
   };
   parts.cockpitHide = [fus.cockpitGlass, fus.body];
 
-  group.userData.eye = { x: -0.55, y: dims.radius * 0.75 + 0.35, z: -L / 2 + dims.nose * 1.65 };
+  // 备用眼位（无 3D 驾驶舱时用）：落在机长座位、风挡正后方。
+  // V3.0 修复：旧值 z 在客舱中段（-L/2 + nose*1.65），视角会从机舱中间看出去。
+  group.userData.eye = { x: -0.55, y: dims.radius * 0.34 + 0.30, z: -L / 2 + dims.nose * 0.98 };
   group.userData.gearHeight = ac.gearHeightM || 3.4;
   group.userData.length = L;
   group.userData.dims = dims;
@@ -471,22 +477,24 @@ export function animateAircraft(parts, st, d, dtReal) {
   const ang = (1 - mech.strut);          // 0=放下，1=完全收起
   const mechN = d.gearMechNose || mech;
   const angN = 1 - mechN.strut;
+  // 悬架压缩的视觉分工（V3.0 修复）：整机在 main.js 按 comp 下沉（机身向轮胎
+  // 靠近），这里把轮组相对机身抬高同样的量——轮胎保持贴地、支柱看起来被压短。
+  // 旧版两处都往下减，轮胎会陷进地面约 0.22 m。
+  const compLift = Math.min(1, Math.max(0, d.gearComp || 0)) * 0.22 * (d.onGround ? 1 : 0);
   if (gr.nose) {
     gr.nose.pivot.rotation.x = -angN * 78 * D2R;      // 前起落架向前收起
     gr.nose.doorPivot.rotation.z = mechN.door * 82 * D2R;
-    for (const w of gr.nose.wheels) { w.rotation.x = d.wheelAngle || 0; }
+    for (const w of gr.nose.wheels) { if (w.userData.spin) w.userData.spin.rotation.x = d.wheelAngle || 0; }
     gr.nose.pivot.position.z = mechN.wheelTuck * 1.1;
+    gr.nose.pivot.position.y = compLift;
   }
   for (const [k, s] of [['mainL', -1], ['mainR', 1]]) {
     const r = gr[k];
     if (!r) continue;
     r.pivot.rotation.z = -s * ang * 88 * D2R;          // 主起落架向内侧收起
-    r.pivot.position.y = mech.wheelTuck * 0.9;
+    r.pivot.position.y = mech.wheelTuck * 0.9 + compLift;
     r.doorPivot.rotation.x = mech.door * 78 * D2R;
-    for (const w of r.wheels) { w.rotation.x = d.wheelAngle || 0; }
-    // 落地压缩：支柱缩短（悬架行程约 0.28 m）
-    const comp = Math.min(1, Math.max(0, d.gearComp || 0));
-    r.pivot.position.y -= comp * 0.22 * (d.onGround ? 1 : 0);
+    for (const w of r.wheels) { if (w.userData.spin) w.userData.spin.rotation.x = d.wheelAngle || 0; }
   }
   // 襟翼（角度随襟翼档位；CONF 档位映射到 0..35°）
   const flapDeg = d.flapDegree != null ? d.flapDegree : 0;
