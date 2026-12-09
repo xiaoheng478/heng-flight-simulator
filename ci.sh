@@ -10,4 +10,5 @@ node tests/phase.test.mjs
 node tests/physics.test.mjs
 node tests/v4-systems.test.mjs
 node tests/v3-acceptance.test.mjs
+node tests/scene-lint.test.mjs
 echo "全部检查通过"

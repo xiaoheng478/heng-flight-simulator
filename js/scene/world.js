@@ -270,14 +270,16 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     const n = weather.id === 'cloudy' ? 70 : 150;
     const cloudGeo = new THREE.PlaneGeometry(1, 0.36);
     const cmesh = new THREE.InstancedMesh(cloudGeo, cmat, n);
-    const dummy = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3();
+    // 注意：这里的 m4 必须是 Matrix4 本身（setMatrixAt 要的是 Matrix4，不是 .matrix 属性）；
+    // V4.0 曾把外层 Object3D 的 dummy 名称复用成 Matrix4 又传 dummy.matrix，非晴天一进游戏就崩
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3();
     q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));       // 平铺成云层，从下方看更像层云
     for (let i = 0; i < n; i++) {
       const s = 700 + Math.random() * 1400;
       sc3.set(s, s, 1);
       p3.set((Math.random() - 0.5) * 18000, 780 + Math.random() * 420, (Math.random() - 0.5) * 18000 - 2000);
-      dummy.compose(p3, q, sc3);
-      cmesh.setMatrixAt(i, dummy.matrix);
+      m4.compose(p3, q, sc3);
+      cmesh.setMatrixAt(i, m4);
     }
     cmesh.instanceMatrix.needsUpdate = true;
     cmesh.frustumCulled = false;

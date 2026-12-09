@@ -287,3 +287,32 @@ HUD 底边与调试面板仍分离；仪表面板与调试面板无重叠。截�
 
 - NOT VERIFIED：安卓真机（Redmi K60E）渲染、帧率、发热与微信 WebView 表现；真人手飞完整 ZGGG→VHHH 全程（脚本化 Node 测试已验证航路/自动驾驶/到达判定，浏览器内仅验证起飞端构图与仪表联动）。
 - 未实现（任务书范围内后续项）：全球机场数据库与机场图选位、滑行路线引导、机位分配、推出（pushback）、廊桥对接；冷舱/航前检查/关车检查单完整流程；VNAV 与自动进近；TCAS、液压失效、起落架失效；目的地机场建筑为通用程序化模型（跑道数据真实），非各机场实景复刻；机型为程序化建模，非扫描/厂商模型；B738 驾驶盘在当前眼位构图下位于画面下缘外（结构存在且随舵面动画，需下视或调眼位才可见）。
+
+---
+
+## V4.1 热修验证（build 2026-12-09 r16 · 非晴天初始化崩溃）
+
+**报障**：自定义飞行选 多云/阴天/雨天/雾 → 点「进入飞行」→「初始化失败 · Cannot read properties of undefined (reading 'toArray')」。
+**定位**：`InstancedMesh.setMatrixAt` 收到 `undefined`；`js/scene/world.js` 云层代码把 `new THREE.Matrix4()` 变量叫 `dummy`，
+又传 `dummy.matrix`（Matrix4 没有 `.matrix`）。晴天不建云层，所以晴天不复现。
+
+**修复后实测（Chromium 移动视口 800×380，本地与线上同构建）**
+
+| 组合 | 结果 |
+| --- | --- |
+| A320 · 晴天 / 白天 | 正常进入，pageerror 0 |
+| A320 · 多云 / 白天（**原报障配置**：VHHH→RJTT · 39,000 ft） | 正常进入，云层 InstancedMesh 实例数 70 全部写入 |
+| A320 · 阴天 / 白天 | 正常 |
+| A320 · 雨天 / 白天 | 正常 |
+| A320 · 雾 / 白天 | 正常 |
+| A320 · 多云 / 夜晚 | 正常 |
+| A320 · 晴天 / 夜晚 | 正常 |
+| B738 · VHHH→RJTT · 阴天 / 夜晚 | 正常 |
+| A320 · RJTT→VHHH · 雨天 / 白天 | 正常 |
+| C172 · ZGGG · 雾 / 白天 | 正常 |
+
+**云层可见性**：把飞机抬到 1500 m 后外部视角截图（`v4_clouds_ext.png`）可见层云，说明修复后云层真的在渲染，不是只绕过异常。
+
+**回归测试**：新增 `tests/scene-lint.test.mjs`，人为把 `m4.matrix` 还原回旧写法会被它判 FAIL（已实测），
+纳入 `ci.sh` 与 `package.json`；全量 `bash ci.sh` 通过（fdm 34 / straight 19 / phase 24 / physics 47 / v4-systems 48 / v3-acceptance 48 / scene-lint 2）。
+

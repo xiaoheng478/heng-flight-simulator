@@ -1,5 +1,30 @@
 # 更新日志（CHANGELOG）
 
+## V4.1 · 2026-12-09（build 2026-12-09 r16，紧急修复：非晴天一进飞行就崩溃）
+
+**现象**：自定义飞行选「多云 / 阴天 / 雨天 / 雾」后点「进入飞行 →」，
+弹窗「飞行模拟器初始化失败 · Cannot read properties of undefined (reading 'toArray')」，
+无法进入飞行（晴天正常）。
+
+**根因**（`js/scene/world.js` 云层代码）：云层改用 InstancedMesh 时写了
+`const dummy = new THREE.Matrix4()`，却又把 `dummy.matrix` 传给 `cmesh.setMatrixAt(i, dummy.matrix)`。
+`InstancedMesh.setMatrixAt(index, matrix)` 要的是 **Matrix4 本身**，而 Matrix4 没有 `.matrix` 属性，
+于是 three.js 内部执行 `matrix.toArray(...)` 时拿到 undefined → 抛 TypeError。
+晴天（`weather.id === 'clear'`）根本不进云层分支，所以只在这四种天气必崩。
+
+**修复**：变量改名为 `m4` 并直接传 Matrix4（`cmesh.setMatrixAt(i, m4)`），
+避免与同函数里外层 `Object3D dummy` 重名混淆。
+
+**回归防护**：新增 `tests/scene-lint.test.mjs`（已纳入 `ci.sh` 与 `npm test`）——
+扫全仓 `js/` 源码，禁止 Matrix4 变量取 `.matrix`、并校验每处 `setMatrixAt` 第二参数类型，
+本次这个 bug 会被它直接拦下（已验证人为还原旧代码会 FAIL）。
+
+**验证**（本地与线上同一构建，Chromium 移动视口）：
+晴天 / 多云 / 阴天 / 雨天 / 雾 × 白天 / 夜晚共 7 种组合全部正常进入；
+A320·VHHH→RJTT·39,000 ft·多云·白天（用户报障的原始配置）正常进入，
+云层 InstancedMesh 实例数 70 全部写入矩阵，`pageerror` 0；
+另测 B738·VHHH→RJTT·阴天·夜晚、A320·RJTT→VHHH·雨天、C172·ZGGG·雾 均正常。
+
 ## V4.0 · 2026-12-09（build 2026-12-09 r15，全机型真实化与完整飞行系统升级）
 
 按《全机型真实化、完整飞行系统及物理引擎升级任务书》分阶段实施（A–I）。

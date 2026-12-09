@@ -20,7 +20,13 @@
 - V2.0 起：竖屏旋转引导 + 全屏横屏、输入系统按 pointerId 隔离并支持失焦/切后台/旋转自动清零、
   飞行辅助三级、调试数据面板（F3）、带版本的设置存档（V1 存档自动迁移）
 
-## V2.1 进度（当前 build 2026-12-09 r13）
+## V4.1 热修（当前 build 2026-12-09 r16）
+
+- 修掉「多云/阴天/雨天/雾 一进飞行就崩」：`scenery/world.js` 云层 InstancedMesh 把 Matrix4 当 Object3D 用，
+  传了 `matrix.matrix`（undefined），three.js 内部 `toArray` 直接 TypeError。晴天不进云层分支，所以只在非晴天复现。
+- 新增静态回归测试 `tests/scene-lint.test.mjs`（扫全仓 `setMatrixAt` 参数类型），已进 `ci.sh` / `npm test`。
+
+## V2.1 进度（build 2026-12-09 r13）
 
 **已完成**（代码已改并实测，数据见 `TEST_REPORT.md`）
 
