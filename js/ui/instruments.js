@@ -29,9 +29,17 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
   const altVal = metric ? altFt * 0.3048 : altFt;
   const vsFpm = fmt(d.vsFpm);
 
-  // ---- 空速表 ----
+  // ---- 空速表（带 V 速色弧：白弧=襟翼可用、绿弧=正常、红线=VNE/VMO、▸=VR） ----
   gaugeBase(g, xs[0], cy, R, metric ? 'IAS km/h' : 'IAS kt');
-  arcScale(g, xs[0], cy, R, spdVal, 0, spdMax, spdRed);
+  const toShown = (kt) => (metric ? kt * 1.852 : kt);
+  speedGauge(g, xs[0], cy, R, {
+    val: spdVal, max: spdMax,
+    stallFlaps: toShown(fmt(d.stallKt)),
+    stallClean: toShown(fmt(ac.stallCleanKt)),
+    vfe: toShown(fmt(d.vfeKt)),
+    vne: spdRed,
+    vr: toShown(fmt(d.vrKt)),
+  });
   num(g, xs[0], cy + R * 0.54, Math.round(spdVal), 19);
 
   // ---- 姿态仪 ----
@@ -58,42 +66,48 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
   const rx = LAYOUT.panelX, bw = LAYOUT.panelW;
   // 独立底板 + 左侧分隔线：与 5 个圆表在视觉上分开，任何分辨率下都清楚是两块区域
   g.fillStyle = 'rgba(6,10,15,0.55)';
-  g.beginPath(); g.roundRect(rx - 18, 10, bw + 30, H - 20, 10); g.fill();
+  g.beginPath(); g.roundRect(rx - 18, 8, bw + 30, H - 16, 10); g.fill();
   g.strokeStyle = 'rgba(90,130,170,0.45)'; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(rx - 18, 10); g.lineTo(rx - 18, H - 10); g.stroke();
+  g.beginPath(); g.moveTo(rx - 18, 8); g.lineTo(rx - 18, H - 8); g.stroke();
   const rows = [
-    { y: 30, label: ac.engineKind === 'jet' ? 'N1 %' : 'RPM',
+    { y: 20, label: ac.engineKind === 'jet' ? 'N1 %' : 'RPM',
       frac: ac.engineKind === 'jet' ? fmt(d.n1) / 104 : fmt(d.rpm) / ac.maxRpm,
       color: (ac.engineKind === 'jet' ? fmt(d.n1) > 100 : fmt(d.rpm) > ac.maxRpm * 0.96) ? '#e74c3c' : '#57c46a',
       val: ac.engineKind === 'jet' ? fmtInt(d.n1) + '%' : String(Math.round(fmt(d.rpm) / 10) * 10) },
-    { y: 66, label: 'THR %', frac: fmt(ctl.throttle), color: '#e8b23a', val: fmtInt(ctl.throttle * 100) + '%' },
-    { y: 102, label: 'FUEL', frac: fmt(d.fuelFrac), color: fmt(d.fuelFrac) < 0.15 ? '#e74c3c' : '#4aa3d8',
-      val: fmtInt(d.fuelKg) + 'kg' },
+    { y: 46, label: 'THR %', frac: fmt(ctl.throttle), color: '#e8b23a', val: fmtInt(ctl.throttle * 100) + '%' },
+    { y: 72, label: ac.engineKind === 'jet' ? 'EGT ℃' : '油流 kg/h',
+      frac: ac.engineKind === 'jet' ? fmt(d.egtC) / 900 : fmt(d.ffKgH) / (ac.fuelBurnKgPerHFull || 36),
+      color: ac.engineKind === 'jet'
+        ? (fmt(d.egtC) > 860 ? '#e74c3c' : '#7fd3ff')
+        : (fmt(d.ffKgH) > (ac.fuelBurnKgPerHFull || 36) * 1.02 ? '#e74c3c' : '#7fd3ff'),
+      val: ac.engineKind === 'jet' ? fmtInt(d.egtC) : fmtInt(d.ffKgH) },
+    { y: 98, label: 'FUEL kg', frac: fmt(d.fuelFrac), color: fmt(d.fuelFrac) < 0.15 ? '#e74c3c' : '#4aa3d8',
+      val: fmtInt(d.fuelKg) },
   ];
   // 每行：标签在左、数值右对齐放在同一基线，进度条在下方独立一行
   // （旧版把数值画在 15px 高的条内，缩小到手机尺寸后字比条还高，会被上下行裁切）
   for (const r of rows) {
-    g.fillStyle = '#d7e6f3'; g.font = 'bold 11.5px system-ui'; g.textAlign = 'left';
+    g.fillStyle = '#d7e6f3'; g.font = 'bold 11px system-ui'; g.textAlign = 'left';
     g.fillText(r.label, rx, r.y);
     g.textAlign = 'right';
-    g.fillStyle = '#ffffff'; g.font = 'bold 12px system-ui';
+    g.fillStyle = '#ffffff'; g.font = 'bold 11.5px system-ui';
     g.fillText(r.val, rx + bw, r.y);
     g.textAlign = 'left';
-    bar(g, rx, r.y + 5, bw, 13, r.frac, r.color);
+    bar(g, rx, r.y + 4, bw, 10, r.frac, r.color);
   }
   // 构型指示（一行两列，留足间距）
   const gearTxt = ac.gearFixed ? 'GEAR 固定'
     : 'GEAR ' + (fmt(d.gearPos) > 0.9 ? 'DOWN' : fmt(d.gearPos) < 0.1 ? 'UP' : '···');
-  g.font = 'bold 13px system-ui'; g.textAlign = 'left';
+  g.font = 'bold 12px system-ui'; g.textAlign = 'left';
   g.fillStyle = fmt(d.gearPos) > 0.9 ? '#57c46a' : fmt(d.gearPos) < 0.1 ? '#e74c3c' : '#e8b23a';
-  g.fillText(gearTxt, rx, 143);
+  g.fillText(gearTxt, rx, 132);
   g.fillStyle = '#dfe9f2';
   g.textAlign = 'right';
-  g.fillText('FLAP ' + flapText(ac, fmt(d.flapDeg)), rx + bw, 143);
+  g.fillText('FLAP ' + flapText(ac, fmt(d.flapDeg)), rx + bw, 132);
   g.textAlign = 'left';
   if (gearWarn) {
-    g.fillStyle = '#e74c3c'; g.font = 'bold 13px system-ui';
-    g.fillText('⚠ GEAR', rx, 162);
+    g.fillStyle = '#e74c3c'; g.font = 'bold 12px system-ui';
+    g.fillText('⚠ GEAR', rx, 151);
   }
   if (d.stalled) {
     g.fillStyle = '#ff3b30'; g.font = 'bold 17px system-ui'; g.textAlign = 'center';
@@ -126,21 +140,39 @@ function needle(g, x, y, len, deg) {
   g.lineWidth = 3; g.strokeStyle = '#ffd34d'; g.stroke();
   g.beginPath(); g.arc(x, y, 3.5, 0, Math.PI * 2); g.fillStyle = '#ffd34d'; g.fill();
 }
-function arcScale(g, x, y, R, val, min, max, redline) {
+// 空速表：白弧（襟翼可用速度带）→ 绿弧（正常）→ 红线（VNE），另有 VR 标记 ▸
+function speedGauge(g, x, y, R, o) {
   const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
-  g.beginPath(); g.arc(x, y, R * 0.86, a0, a1);
-  g.lineWidth = 3; g.strokeStyle = '#57c46a'; g.stroke();
-  if (redline) {
-    const ra = a0 + Math.max(0, Math.min(1, (redline - min) / (max - min))) * (a1 - a0);
-    g.beginPath(); g.moveTo(x + Math.cos(ra) * R * 0.78, y + Math.sin(ra) * R * 0.78);
-    g.lineTo(x + Math.cos(ra) * R * 0.95, y + Math.sin(ra) * R * 0.95);
+  const ang = (v) => a0 + Math.max(0, Math.min(1, v / (o.max || 1))) * (a1 - a0);
+  const ring = (from, to, color, r) => {
+    if (!(to > from)) return;
+    g.beginPath(); g.arc(x, y, r, ang(from), ang(to));
+    g.lineWidth = 3; g.strokeStyle = color; g.stroke();
+  };
+  ring(0, o.max, '#2b3642', R * 0.86);                      // 底盘刻度
+  if (o.vfe > o.stallFlaps) ring(o.stallFlaps, o.vfe, '#e8eef5', R * 0.80);   // 白弧：襟翼可用
+  if (o.vne > o.stallClean) ring(o.stallClean, o.vne, '#57c46a', R * 0.92);   // 绿弧：正常
+  if (o.vne > 0) {                                          // 红线：VNE/VMO
+    const ra = ang(o.vne);
+    g.beginPath();
+    g.moveTo(x + Math.cos(ra) * R * 0.80, y + Math.sin(ra) * R * 0.80);
+    g.lineTo(x + Math.cos(ra) * R * 0.99, y + Math.sin(ra) * R * 0.99);
     g.lineWidth = 4; g.strokeStyle = '#e74c3c'; g.stroke();
   }
-  const va = a0 + Math.max(0, Math.min(1, (val - min) / (max - min))) * (a1 - a0);
+  if (o.vr > 0 && o.vr < o.max) {                           // VR 标记（抬轮速度）
+    const ra = ang(o.vr), rr = R * 0.70;
+    g.beginPath();
+    g.moveTo(x + Math.cos(ra) * rr, y + Math.sin(ra) * rr);
+    g.lineTo(x + Math.cos(ra) * (rr + 7) - 3, y + Math.sin(ra) * (rr + 7) + 3);
+    g.lineTo(x + Math.cos(ra) * (rr + 7) + 3, y + Math.sin(ra) * (rr + 7) + 3);
+    g.closePath(); g.fillStyle = '#8fa5ba'; g.fill();
+  }
   g.beginPath(); g.moveTo(x, y);
-  g.lineTo(x + Math.cos(va) * R * 0.8, y + Math.sin(va) * R * 0.8);
+  g.lineTo(x + Math.cos(ang(o.val)) * R * 0.74, y + Math.sin(ang(o.val)) * R * 0.74);
   g.lineWidth = 3; g.strokeStyle = '#ffd34d'; g.stroke();
+  g.beginPath(); g.arc(x, y, 3.5, 0, Math.PI * 2); g.fillStyle = '#ffd34d'; g.fill();
 }
+
 function attitude(g, x, y, R, pitch, roll) {
   g.save();
   g.beginPath(); g.arc(x, y, R, 0, Math.PI * 2); g.clip();

@@ -10,6 +10,7 @@
 // - 机腹着陆（未放起落架）：扣 30 分。重着陆损伤：扣 15 分（与接地速度扣分可叠加）。
 // - 过载超限（任一时刻法向过载超过机型结构限制）：扣 8 分。
 // - 接地过载 > 2.0 g：每多 0.1 g 扣 1 分（上限 10）。
+// - 着陆滑跑超过手册参考 1.8 倍：扣 5 分；襟翼超速（超过 VFE）：扣 6 分。
 // - 未完成着陆（未接地或未停稳）：最高 40 分。
 export function scoreFlight(st, stopped) {
   const s = st.stats;
@@ -54,6 +55,14 @@ export function scoreFlight(st, stopped) {
   if (st.gearUpLanding) { items.push({ label: '未放起落架着陆', delta: -30 }); score -= 30; }
   if (st.damaged) { items.push({ label: '飞机损伤（重着陆/过载）', delta: -15 }); score -= 15; }
   if (s.excessLoad) { items.push({ label: `过载超限（最大 ${(s.maxLoadFactor || 0).toFixed(1)} g）`, delta: -8 }); score -= 8; }
+  // 着陆滑跑明显超过手册参考（1.8 倍）＝没控制好减速/进场太快
+  const refLdg = st.ac.landingRollM || 0;
+  if (refLdg > 0 && (s.landingRollDistanceM || 0) > refLdg * 1.8) {
+    items.push({ label: `着陆滑跑 ${Math.round(s.landingRollDistanceM)} m（参考 ${refLdg} m）`, delta: -5 });
+    score -= 5;
+  }
+  // 襟翼超速：真实会造成襟翼结构损伤
+  if (s.flapOverspeed) { items.push({ label: '襟翼超速（超过 VFE）', delta: -6 }); score -= 6; }
   const tdnz = td.nz || 0;
   if (tdnz > 2.0) {
     const p = Math.min(10, (tdnz - 2.0) * 10);

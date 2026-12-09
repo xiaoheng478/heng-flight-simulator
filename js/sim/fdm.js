@@ -19,6 +19,8 @@
 
 import { createEngine, stepEngine, fuelState } from './engine.js';
 import { windVector } from './weather.js';
+import { updatePhase, PHASE_LABELS } from './phase.js';
+import { clMaxAt, stallSpeedKt, vrKtAtWeight } from './perf.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -54,11 +56,15 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
       touchdown: null,
       stallTime: 0, stallEvents: 0, overspeed: false, wasAirborne: false,
       maxLoadFactor: 0, excessLoad: false, highAoaTime: 0, takeoffSpeedKt: 0,
+      takeoffRollDistanceM: 0, landingRollDistanceM: 0, maxClimbFpm: 0,
+      flapOverspeed: false, vrCallout: false, vrefCallout: false, flareCallout: false,
+      phaseTimes: {}, phaseLog: [],
       events: [],
     },
     derived: {},
     _stallLatch: false, _eo: null, _alpha: 0, _V: 0, _stalled: false,
     _nz: 1, _alphaCrit: 15, _excessLatch: false,
+    phase: 'parked', phaseTime: 0, _tdHold: 0, _flapOverLatch: false,
   };
 }
 
@@ -124,6 +130,11 @@ export function stepFlight(st, ctl, dt) {
   const h = dt / sub;
   for (let i = 0; i < sub; i++) stepOnce(st, ctl, h);
   updateDerived(st);
+  // 阶段状态机依赖 derived（地速/升降率），算完再把结果回填到 derived
+  updatePhase(st, dt, st.derived);
+  st.derived.phase = st.phase;
+  st.derived.phaseLabel = PHASE_LABELS[st.phase] || st.phase;
+  st.derived.phaseTime = st.phaseTime || 0;
   return st;
 }
 
@@ -207,6 +218,8 @@ function stepOnce(st, ctl, dt) {
     cd = ac.cd0 + (cd - ac.cd0) * ge;
     cl *= 1.05;
   }
+  st._clMaxNow = clMaxAt(ac, flapFrac);
+  st._rhoNow = rho;
   const q = 0.5 * rho * V * V;
   const lift = q * S * cl;
   const drag = q * S * cd;
@@ -225,6 +238,31 @@ function stepOnce(st, ctl, dt) {
     }
   } else if (!st.onGround && Math.abs(nz) < loadLimit * 0.7) {
     st._excessLatch = false;
+  }
+
+  // --- 襟翼结构速度限制（VFE）：超速放襟翼真实会损坏襟翼 ---
+  {
+    const steps = ac.flapSteps || [0];
+    // 用实际襟翼位置找最近档位（flapTarget 可能是中间值，直接 indexOf 会得到 -1）
+    let idx = 0;
+    for (let k = 0; k < steps.length; k++) {
+      if (Math.abs(steps[k] - st.flapPos) < Math.abs(steps[idx] - st.flapPos)) idx = k;
+    }
+    const vfeStep = Array.isArray(ac.vfeByStep) ? ac.vfeByStep[idx] : 0;
+    const vfe = vfeStep > 0 ? vfeStep : ac.vneKt;
+    st._vfeKt = vfe;
+    st._flapIdx = idx;
+    const iasNow = (V * Math.sqrt(rho / 1.225)) / KT;
+    if (idx > 0 && iasNow > vfe) {
+      if (!st._flapOverLatch) {
+        st._flapOverLatch = true;
+        st.stats.flapOverspeed = true;
+        st.damaged = true;
+        logEvent(st, `襟翼超速（表速 ${Math.round(iasNow)} kt，当前档位限制 ${vfe} kt）`);
+      }
+    } else if (idx > 0 && iasNow < vfe - 8) {
+      st._flapOverLatch = false;
+    }
   }
 
   // --- 推力 ---
@@ -324,6 +362,8 @@ function stepOnce(st, ctl, dt) {
     }
     st.onGround = true;
     st.vel.y = 0;
+    st._tdHold = 2.0;      // 接地后保留 2 秒「接地」阶段
+    st.phase = 'touchdown';
   }
   if (st.pos.y < 0) st.pos.y = 0;
 
@@ -457,5 +497,24 @@ function updateDerived(st) {
       : (((Math.atan2(st.vel.x, -st.vel.z) / D2R) - (st.heading - st.rwy.headingDeg) + 540) % 360) - 180),
     yawRate: st.yawRate || 0,
     assist: st.assist,
+    // ---- 第二阶段：V 速、构型限制、性能与阶段 ----
+    flapIdx: st._flapIdx || 0,
+    vfeKt: st._vfeKt || st.ac.vneKt,
+    vfeOver: !!st._flapOverLatch,
+    stallKt: stallSpeedKt({
+      weightKg: massKg(st), rho: st._rhoNow || rho, S: st.ac.wingAreaM2,
+      clMax: st._clMaxNow || st.ac.clMax,
+    }),
+    vrKt: vrKtAtWeight(st.ac, massKg(st)),
+    v1Kt: Number.isFinite(st.ac.v1Kt) ? st.ac.v1Kt : 0,
+    v2Kt: Number.isFinite(st.ac.v2Kt) ? st.ac.v2Kt : 0,
+    egtC: st._eo ? st._eo.egtC : 0,
+    ffKgH: st._eo ? st._eo.ffKgH : 0,
+    takeoffRollDistanceM: st.stats.takeoffRollDistanceM || 0,
+    landingRollDistanceM: st.stats.landingRollDistanceM || 0,
+    maxClimbFpm: st.stats.maxClimbFpm || 0,
+    phase: st.phase || 'parked',
+    phaseLabel: PHASE_LABELS[st.phase || 'parked'],
+    phaseTime: st.phaseTime || 0,
   };
 }

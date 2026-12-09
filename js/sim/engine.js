@@ -49,7 +49,10 @@ export function stepEngine(aircraft, eng, throttle, dt) {
 
   const rpmDisplay = isJet ? 0 : eng.spool * (600 + throttle * (aircraft.maxRpm - 600));
   const n1Pct = isJet ? out01 * 104 : 0; // N1 % 近似（最大推力时约 100-104%）
-  return { out01, thrust01, rpmDisplay, n1Pct, burnKg, running };
+  // 排气温度（EGT）与燃油流量：只做量级近似，用于仪表读数（不是真实热力学模型）
+  const egtC = isJet ? 480 + out01 * 400 : 620 + out01 * 780;
+  const ffKgH = burnKgPerH;
+  return { out01, thrust01, rpmDisplay, n1Pct, burnKg, running, egtC, ffKgH };
 }
 
 export function fuelState(eng) {

@@ -2,8 +2,9 @@
 import * as THREE from '../lib/three.module.min.js';
 import { AIRCRAFT, getAircraft } from './data/aircraft.js';
 import { AIRPORTS, getAirport } from './data/airports.js';
-import { WEATHER_PRESETS, TIME_PRESETS, getWeather } from './sim/weather.js';
-import { createFlight, stepFlight, getBasis } from './sim/fdm.js';
+import { WEATHER_PRESETS, TIME_PRESETS, getWeather, windVector } from './sim/weather.js';
+import { createFlight, stepFlight, getBasis, isaDensity } from './sim/fdm.js';
+import { takeoffRollM, landingRollM, runwayCheck, vrKtAtWeight } from './sim/perf.js';
 import { startEngine, stopEngine } from './sim/engine.js';
 import { scoreFlight } from './sim/scoring.js';
 import { createWorld } from './scene/world.js';
@@ -81,7 +82,7 @@ function renderCustom() {
 
   $('windDirVal').textContent = `${cfg.windDirDeg}°`;
   const ac = getAircraft(cfg.aircraftId);
-  $('customSpec').innerHTML = specTable(ac);
+  $('customSpec').innerHTML = specTable(ac) + perfRowsHtml(ac, getAirport(cfg.airportId), getAirport(cfg.airportId).runways[cfg.runwayIdx]);
   $('fuelVal').textContent = `${Math.round(cfg.fuelFrac * 100)}%（约 ${Math.round(ac.fuelCapKg * cfg.fuelFrac)} kg）`;
 }
 $('windDir').addEventListener('input', (e) => { cfg.windDirDeg = +e.target.value; $('windDirVal').textContent = `${cfg.windDirDeg}°`; });
@@ -90,6 +91,40 @@ $('fuelFrac').addEventListener('input', (e) => {
   const ac = getAircraft(cfg.aircraftId);
   $('fuelVal').textContent = `${e.target.value}%（约 ${Math.round(ac.fuelCapKg * cfg.fuelFrac)} kg）`;
 });
+
+// 沿跑道方向的风分量（正 = 逆风）。用于起飞/着陆滑跑距离与跑道余量估算。
+function windAlongRwy(ap, rwy, windDirDeg) {
+  const wx = getWeather(cfg.weatherId);
+  const wv = windVector(wx, windDirDeg, 0);
+  const rh = rwy.headingDeg * Math.PI / 180;
+  const fwd = { x: Math.sin(rh), z: -Math.cos(rh) };
+  return { ms: -(wv.x * fwd.x + wv.z * fwd.z), speedMs: wv.speedMs, fromDeg: wv.fromDeg };
+}
+
+// 当前选择（机型/机场/跑道/油量/天气）下的起飞性能估算与跑道余量
+function perfOf(ac = getAircraft(cfg.aircraftId), ap = getAirport(cfg.airportId), rwy = ap.runways[cfg.runwayIdx]) {
+  const fuelKg = Math.round(ac.fuelCapKg * cfg.fuelFrac);
+  const weightKg = ac.emptyKg + (ac.payloadKg || 0) + fuelKg;
+  const rho = isaDensity(ap.elevM);
+  const wind = windAlongRwy(ap, rwy, cfg.windDirDeg);
+  const vr = vrKtAtWeight(ac, weightKg);
+  const toDist = takeoffRollM({ ac, weightKg, rho, headwindMs: wind.ms, vrKt: vr });
+  const available = rwy.lengthM - (rwy.startOffsetM || 0);
+  const chk = runwayCheck({ needM: toDist, availableM: available });
+  const ldgDist = landingRollM({ ac, touchdownKt: ac.vrefKt, tailwindMs: Math.max(0, -wind.ms) });
+  return { fuelKg, weightKg, rho, wind, vr, toDist, available, chk, ldgDist };
+}
+
+function perfRowsHtml(ac, ap, rwy) {
+  const p = perfOf(ac, ap, rwy);
+  const row = (k, v) => `<div class="row"><span>${k}</span><b>${v}</b></div>`;
+  const windTxt = `${Math.abs(p.wind.ms * 1.9438).toFixed(0)} kt ${p.wind.ms >= 0 ? '逆风' : '顺风'}`;
+  return row('起飞重量（含油）', `${Math.round(p.weightKg).toLocaleString()} kg`) +
+    row('当前抬轮速度 VR', `${Math.round(p.vr)} kt`) +
+    row('起飞滑跑估算', `约 ${Math.round(p.toDist)} m（${windTxt}）`) +
+    row('跑道可用长度', `${Math.round(p.available)} m · ${p.chk.ok ? (p.chk.tight ? '偏紧' : '充足') : '不足'}`) +
+    row('着陆滑跑估算', `约 ${Math.round(p.ldgDist)} m（Vref ${ac.vrefKt} kt）`);
+}
 
 // 襟翼档位的显示文案：空客是 CONF 1/2/3/FULL 档位，波音/塞斯纳是角度
 function flapLabel(ac, v) {
@@ -114,8 +149,10 @@ function specTable(ac) {
     row('燃油容量', `${ac.fuelCapL.toLocaleString()} L · 约 ${ac.fuelCapKg.toLocaleString()} kg`) +
     row(ac.engineKind === 'jet' ? '最大推力' : '功率', thrust) +
     row('失速速度（干净 / 全襟翼）', `${ac.stallCleanKt} / ${ac.stallFlapsKt} kt`) +
-    row('起飞抬轮速度', ac.rotateKt + ' kt') +
+    row('起飞抬轮速度 VR（MTOW）', (ac.vrKt || ac.rotateKt) + ' kt' +
+      (ac.v1Kt ? ` · V1 ${ac.v1Kt} / V2 ${ac.v2Kt} kt` : '')) +
     row('起飞滑跑距离（MTOW）', `约 ${ac.takeoffRollM} m`) +
+    row('着陆滑跑距离（参考）', `约 ${ac.landingRollM || '—'} m`) +
     row('海平面爬升率', `约 ${ac.climbFpm} ft/min`) +
     row('襟翼配置', ac.flapMode === 'conf' ? ac.flapSteps.map((v, i) => (i === 0 ? '0' : i === ac.flapSteps.length - 1 ? 'FULL' : 'CONF ' + i)).join(' / ') : ac.flapSteps.map(v => v + '°').join(' / ')) +
     row('结构过载限制', `±${ac.loadLimit || 2.5} g`) +
@@ -784,6 +821,14 @@ async function startFlight() {
       assist: settings.assist,
     });
     st._startWall = new Date().toISOString();
+    // 起飞性能核对：跑道余量不足就直接提示（不隐藏，玩家要自己判断是否还要起飞）
+    const perf = perfOf(ac, ap, rwy);
+    st.perf = perf;
+    if (!perf.chk.ok) {
+      setTimeout(() => toast(`⚠ 跑道可能不够：起飞滑跑约 ${perf.chk.needM} m（含裕度），跑道可用 ${perf.chk.availableM} m`, 5200), 900);
+    } else if (perf.chk.tight) {
+      setTimeout(() => toast(`跑道偏紧：起飞滑跑约 ${perf.chk.needM} m / 可用 ${perf.chk.availableM} m，建议减油或换长跑道`, 4600), 900);
+    }
 
     // 复位共享输入
     input.ctl.throttle = 0; input.ctl.elevator = 0; input.ctl.aileron = 0; input.ctl.rudder = 0; input.ctl.brake = false;
@@ -1121,7 +1166,7 @@ function loop(ts) {
     const alt = metric ? d.altFt * 0.3048 : d.altFt;
     const vs = metric ? d.vsFpm * 0.00508 : d.vsFpm;
     $('hudLeft').innerHTML =
-      `空速 <b>${Math.round(finite(spd))}</b> ${metric ? 'km/h' : 'kt'}<br>高度 <b>${Math.round(finite(alt))}</b> ${metric ? 'm' : 'ft'}<br>航向 <b>${hdg}°</b> · 升降 <b>${vs >= 0 ? '+' : ''}${Math.round(finite(vs))}</b> ${metric ? 'm/s' : 'fpm'}`;
+      `空速 <b>${Math.round(finite(spd))}</b> ${metric ? 'km/h' : 'kt'}<br>高度 <b>${Math.round(finite(alt))}</b> ${metric ? 'm' : 'ft'}<br>航向 <b>${hdg}°</b> · 升降 <b>${vs >= 0 ? '+' : ''}${Math.round(finite(vs))}</b> ${metric ? 'm/s' : 'fpm'}<br>阶段 <b>${d.phaseLabel || '停机'}</b>`;
     $('hudRight').innerHTML =
       `${st.ac.short} · ${st.ap.icao} ${st.rwy.id}<br>燃油 <b>${Math.round(finite(d.fuelKg))}</b> kg · ${st.wx.name}<br>${st.onGround ? '地面' : '空中'} · ${d.engineRunning ? '发动机运转' : '发动机停车'}`;
     if (settings.showGauges) drawInstruments($('gauges'), d, st.ac, flight.input.ctl, gearWarnCheck(st), settings.units);
@@ -1135,10 +1180,27 @@ function loop(ts) {
     else if (gearWarnCheck(st)) { warn.textContent = '⚠ 起落架未放下'; warn.classList.remove('hidden'); }
     else if (d.alphaHigh) { warn.textContent = `⚠ 迎角偏大 ${Math.round(d.alphaDeg)}°（临界 ${Math.round(d.alphaCrit)}°）`; warn.classList.remove('hidden'); }
     else if (d.excessLoad) { warn.textContent = `⚠ 过载超限 ${d.maxLoadFactor.toFixed(1)} g（限制 ${d.loadLimit} g）`; warn.classList.remove('hidden'); }
+    else if (d.vfeOver) { warn.textContent = `⚠ 襟翼超速 ${Math.round(d.iasKt)} kt（当前档位限制 ${Math.round(d.vfeKt)} kt）`; warn.classList.remove('hidden'); }
     else if (overspeed) { warn.textContent = `⚠ 超速 ${Math.round(d.iasKt)} kt（限制 ${st.ac.vneKt} kt）`; warn.classList.remove('hidden'); }
     else warn.classList.add('hidden');
-    if (d.fuelLow && !flight.toastFlags.fuel) { flight.toastFlags.fuel = true; toast('⚠ 燃油不足（低于 15%）'); }
-    if (st.eng.flameout && !flight.toastFlags.flame) { flight.toastFlags.flame = true; toast('⚠ 燃油耗尽，发动机停车！'); }
+    // 阶段提示：只在进入时弹一次，避免每帧刷屏
+    const tf = flight.toastFlags;
+    if (d.phase === 'takeoff' && !st.stats.vrCallout && d.iasKt >= d.vrKt) {
+      st.stats.vrCallout = true;
+      toast(`达到抬轮速度 VR ${Math.round(d.vrKt)} kt —— 轻带杆离地`, 3000);
+    }
+    if (d.phase === 'liftoff' && !st.ac.gearFixed && st.gearPos > 0.9 && st.pos.y > 80 && !tf.gearUp) {
+      tf.gearUp = true; toast('离地 80 m 以上：可以收起落架（G）', 3200);
+    }
+    if (d.phase === 'approach' && !st.stats.vrefCallout) {
+      st.stats.vrefCallout = true;
+      toast(`进近：保持 Vref ${st.ac.vrefKt} kt，下降率约 ${Math.round(st.ac.vrefKt * 0.514444 * 0.035 * 196.85)} fpm`, 3600);
+    }
+    if (d.phase === 'flare' && !st.stats.flareCallout) {
+      st.stats.flareCallout = true; toast('拉平：收油门，轻带杆，视线看跑道头', 3000);
+    }
+    if (d.fuelLow && !tf.fuel) { tf.fuel = true; toast('⚠ 燃油不足（低于 15%）'); }
+    if (st.eng.flameout && !tf.flame) { tf.flame = true; toast('⚠ 燃油耗尽，发动机停车！'); }
     // 结束条件
     const canFinish = st.stats.wasAirborne && st.onGround && d.gsKt < 0.5 && !flight.over;
     $('btnFinish').classList.toggle('hidden', !canFinish);
@@ -1150,6 +1212,16 @@ function loop(ts) {
   }
 }
 const finite = (v, dflt = 0) => (Number.isFinite(v) ? v : dflt);
+// 阶段用时摘要（只列有意义的分段，避免报告里塞一堆 0 秒）
+function phaseSummary(s) {
+  const T = s.phaseTimes || {};
+  const names = [['takeoff', '起飞滑跑'], ['liftoff', '离地爬升'], ['climb', '爬升'],
+    ['cruise', '巡航'], ['descent', '下降'], ['approach', '进近'], ['flare', '拉平'],
+    ['rollout', '着陆滑跑']];
+  const sec = (v) => (v >= 60 ? `${Math.floor(v / 60)}分${Math.round(v % 60)}秒` : `${Math.round(v)}秒`);
+  const parts = names.filter(([k]) => (T[k] || 0) >= 1).map(([k, l]) => `${l} ${sec(T[k])}`);
+  return parts.length ? parts.join(' · ') : '未分段（未离地或未机动）';
+}
 function derivedReady(d) {
   return !!d && Number.isFinite(d.iasKt) && Number.isFinite(d.altFt) && Number.isFinite(d.heading);
 }
@@ -1185,7 +1257,13 @@ function endFlight(stopped) {
           row('接地垂直速度', `${finite(td.sinkMs).toFixed(1)} m/s（${Math.round(finite(td.sinkMs) * 196.85)} fpm）`) +
           row('中心线偏差', `${Math.round(finite(td.latDevM))} m（跑道半宽 ${st.rwy.widthM / 2} m）`)
         : row('接地数据', '本次未接地')) +
-      row('起飞状态', s.wasAirborne ? `已离地（离地速度 ${Math.round(finite(s.takeoffSpeedKt))} kt）` : '未离地') +
+      row('起飞状态', s.wasAirborne
+        ? `已离地（离地速度 ${Math.round(finite(s.takeoffSpeedKt))} kt${st.perf ? ' / VR ' + Math.round(st.perf.vr) + ' kt' : ''}）`
+        : '未离地') +
+      row('起飞滑跑距离', `${Math.round(finite(s.takeoffRollDistanceM))} m（手册参考 ${st.ac.takeoffRollM} m）`) +
+      row('最大爬升率', `${Math.round(finite(s.maxClimbFpm))} fpm`) +
+      (td ? row('着陆滑跑距离', `${Math.round(finite(s.landingRollDistanceM))} m（手册参考 ${st.ac.landingRollM || '—'} m）`) : '') +
+      row('阶段用时', phaseSummary(s)) +
       row('最大法向过载', `${finite(s.maxLoadFactor).toFixed(1)} g（限制 ${st.ac.loadLimit || 2.5} g）`) +
       (td ? row('着陆过载', `${finite(td.nz).toFixed(1)} g`) : '') +
       row('着陆是否成功', st.crashed ? '否（' + (st.crashReason || '坠毁') + '）' : success ? '是' : '否（未停稳或未完成着陆）') +

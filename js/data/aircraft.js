@@ -28,6 +28,11 @@ export const AIRCRAFT = [
     stallCleanKt: 53,      // MTOW 参考值（POH Vs1≈48-53kt 区间，取 53）
     stallFlapsKt: 48,      // POH Vs0
     rotateKt: 55,
+    v1Kt: 0,               // 轻型机无 V1（单发失效处置概念不适用）
+    vrKt: 55,              // 抬轮速度（MTOW 参考，游戏内按重量修正）
+    v2Kt: 0,
+    vfeByStep: [0, 110, 85, 85], // 各襟翼档位最大速度（0 = 不限，用 VNE）
+    landingRollM: 200,     // 着陆滑跑距离量级（POH，短跑道刹车）
     cruiseKt: 122,
     vneKt: 163,
     vrefKt: 61,            // 进近参考速度（短五边 55-65kt）
@@ -70,6 +75,9 @@ export const AIRCRAFT = [
     stallCleanKt: 123,     // MTOW 量级（游戏内按实时重量与密度计算）
     stallFlapsKt: 108,
     rotateKt: 145,
+    v1Kt: 145, vrKt: 150, v2Kt: 155,          // MTOW/海平面典型值（游戏内按重量修正）
+    vfeByStep: [0, 230, 200, 185, 177],       // CONF 1/2/3/FULL 的 VFE
+    landingRollM: 1300,                        // 自动刹车中等量级
     cruiseKt: 450,
     cruiseNote: '450 kt TAS（约 M0.78，巡航高度 35,000 ft 的真空速；海平面表速远低于此）',
     vneKt: 350,            // VMO 350 kt（表速）
@@ -112,6 +120,9 @@ export const AIRCRAFT = [
     stallCleanKt: 128,     // MTOW 量级参考（依重量变化，游戏内由物理实时计算）
     stallFlapsKt: 108,
     rotateKt: 150,
+    v1Kt: 145, vrKt: 150, v2Kt: 155,
+    vfeByStep: [0, 250, 250, 200, 165, 165],  // Flap 1/5/15/30/40
+    landingRollM: 1400,
     cruiseKt: 450,
     vneKt: 340,            // VMO 近似（低空）
     vrefKt: 142,           // Flap 30 参考
