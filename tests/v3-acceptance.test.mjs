@@ -183,7 +183,7 @@ console.log('[4] 地面滑行方向控制');
 console.log('[5] 襟翼速度限制与警告（低于限制不报警、超过才报警）');
 {
   const ac = getAircraft('b738');
-  check('B738 各档 VFE 数据（kt）', JSON.stringify(ac.vfeByStep) === JSON.stringify([0, 250, 250, 200, 165, 165]), JSON.stringify(ac.vfeByStep));
+  check('B738 各档 VFE 数据（kt）', JSON.stringify(ac.vfeByStep) === JSON.stringify([0, 250, 250, 200, 175, 162]), JSON.stringify(ac.vfeByStep));
   const acA = getAircraft('a320');
   check('A320 各档 VFE 数据（kt）', JSON.stringify(acA.vfeByStep) === JSON.stringify([0, 230, 200, 185, 177]), JSON.stringify(acA.vfeByStep));
 

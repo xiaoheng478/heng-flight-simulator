@@ -60,12 +60,108 @@ function runwayTexture(designator) {
   });
 }
 
-export function createWorld(THREEref, { airport, runway, weather, timeId, quality }) {
+// 机场建筑群（跑道/滑行道/灯光/航站楼/塔台）：填入给定组（组坐标 = 跑道本地系）。
+// V4.0 抽出为独立函数：出发机场与目的地机场共用同一套构建逻辑。
+function buildAirportInto(group, airport, runway, timeId, qp) {
+// ---------- 跑道 ----------
+const L = runway.lengthM, W = runway.widthM;
+const rtex = runwayTexture(runway.id);
+const rwy = new THREE.Mesh(
+  new THREE.PlaneGeometry(W, L),
+  new THREE.MeshStandardMaterial({ map: rtex, roughness: 0.95 })
+);
+rwy.rotation.x = -Math.PI / 2; // 画布底部 = 近端入口（原点侧），编号不镜像
+rwy.position.set(0, 0.04, -L / 2);
+rwy.receiveShadow = true;
+group.add(rwy);
+// 副跑道（装饰，平行左侧）
+const rwy2 = new THREE.Mesh(
+  new THREE.PlaneGeometry(W * 0.9, L * 0.95),
+  new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.95 })
+);
+rwy2.rotation.x = -Math.PI / 2;
+rwy2.position.set(-W - 420, 0.015, -L / 2);
+group.add(rwy2);
+// 滑行道 + 停机坪
+const apronMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 1 });
+const taxi = new THREE.Mesh(new THREE.PlaneGeometry(26, L * 0.7), apronMat);
+taxi.rotation.x = -Math.PI / 2; taxi.position.set(W / 2 + 130, 0.012, -L * 0.35); group.add(taxi);
+const apron = new THREE.Mesh(new THREE.PlaneGeometry(520, 340), apronMat);
+apron.rotation.x = -Math.PI / 2; apron.position.set(W / 2 + 330, 0.012, -700); group.add(apron);
+const link = new THREE.Mesh(new THREE.PlaneGeometry(130, 24), apronMat);
+link.rotation.x = -Math.PI / 2; link.position.set(W / 2 + 65, 0.012, -500); group.add(link);
+
+// ---------- 跑道灯光（夜航） ----------
+const lightMat = new THREE.MeshBasicMaterial({ color: timeId === 'night' ? 0xfff6b0 : 0x888866 });
+const lightGeo = new THREE.BoxGeometry(1.2, 0.5, 1.2);
+const nLights = Math.floor(L / 90);
+const lights = new THREE.InstancedMesh(lightGeo, lightMat, nLights * 2);
+const dummy = new THREE.Object3D();
+let li = 0;
+for (let i = 0; i < nLights; i++) {
+  for (const s of [-1, 1]) {
+    dummy.position.set(s * (W / 2 + 3), 0.3, -i * 90 - 20);
+    dummy.updateMatrix();
+    lights.setMatrixAt(li++, dummy.matrix);
+  }
+}
+group.add(lights);
+// PAPI 灯（入口左侧 4 个）
+for (let i = 0; i < 4; i++) {
+  const papi = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 1),
+    new THREE.MeshBasicMaterial({ color: i < 2 ? 0xff4444 : 0xffffff }));
+  papi.position.set(-W / 2 - 12 - i * 4, 0.5, -180);
+  group.add(papi);
+}
+// 风向袋
+const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 7), new THREE.MeshStandardMaterial({ color: 0xcccccc }));
+pole.position.set(70, 3.5, -260); group.add(pole);
+const sock = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0xff7722 }));
+sock.rotation.z = Math.PI / 2 - 0.25; sock.position.set(71.8, 6.6, -260); group.add(sock);
+
+// ---------- 建筑：航站楼/塔台/机库 ----------
+const bMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, roughness: 0.8 });
+const bMat2 = new THREE.MeshStandardMaterial({ color: 0x8e979e, roughness: 0.85 });
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x274b63, roughness: 0.2, metalness: 0.3 });
+function building(w, h, d, x, z, m = bMat) {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  b.position.set(x, h / 2, z);
+  b.castShadow = !!qp.shadows; b.receiveShadow = true;
+  group.add(b); return b;
+}
+const term = building(300, 22, 60, W / 2 + 330, -760);
+const termGlass = new THREE.Mesh(new THREE.BoxGeometry(300, 10, 61), glassMat);
+termGlass.position.set(W / 2 + 330, 15, -760); group.add(termGlass);
+building(180, 14, 45, W / 2 + 300, -560, bMat2);
+building(120, 12, 80, W / 2 + 380, -980, bMat2);
+for (let i = 0; i < 4; i++) building(70, 10, 40, W / 2 + 200 + i * 8, -1150 - i * 130, bMat2); // 机库排
+// 塔台
+const towerBase = new THREE.Mesh(new THREE.CylinderGeometry(4, 5.5, 38, 10), bMat2);
+towerBase.position.set(W / 2 + 190, 19, -430); towerBase.castShadow = true; group.add(towerBase);
+const cab = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 6, 5, 10), glassMat);
+cab.position.set(W / 2 + 190, 40.5, -430); group.add(cab);
+
+}
+
+export function createWorld(THREEref, { airport, runway, weather, timeId, quality, dest = null }) {
   const scene = new THREE.Scene();
   const qp = quality;
   const group = new THREE.Group();          // 机场组（跑道坐标系）
   group.rotation.y = -runway.headingDeg * Math.PI / 180;
   scene.add(group);
+  // V4.0：目的地机场（真实方位/标高渲染，可实际飞抵并着陆）
+  if (dest && dest.airport && dest.runway) {
+    const dg = new THREE.Group();
+    dg.rotation.y = -dest.runway.headingDeg * Math.PI / 180;
+    dg.position.set(dest.worldPos.x, dest.relElevM, dest.worldPos.z);
+    buildAirportInto(dg, dest.airport, dest.runway, timeId, qp);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(12000, 24),
+      new THREE.MeshLambertMaterial({ color: 0x5d7247, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 }));
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = -0.25;
+    dg.add(disc);
+    scene.add(dg);
+  }
 
   // ---------- 天空/光照/雾 ----------
   const skyConf = {
@@ -77,7 +173,8 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   const visM = weather.visKm * 1000;
   // 远平面必须 ≥ 能见度，否则地面会在半路被裁掉、露出一条"天空缝"，看起来像地面突然消失。
   // 有了 logarithmicDepthBuffer（main.js），远平面拉大也不会导致 z-fighting。
-  const farPlane = Math.min(46000, Math.max(qp.far, visM * 1.2));
+  const farPlane = dest ? Math.min(175000, Math.max(qp.far, visM * 1.2, 150000))
+    : Math.min(46000, Math.max(qp.far, visM * 1.2));
   scene.fog = new THREE.Fog(skyConf.fog, visM * 0.22, Math.min(visM, farPlane));
   const sun = new THREE.DirectionalLight(skyConf.sun, skyConf.sunI);
   sun.position.set(...skyConf.sunPos);
@@ -99,16 +196,21 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   // 用 Standard 材质在移动 GPU 上会白白吃掉大量片元着色时间，视觉差别却几乎看不出。
   const landMat = new THREE.MeshLambertMaterial({
     map: gtex,
-    // 地面在跑道下方 0.1 m，远距离容易出现 z-fighting（"跑道/地面闪烁"），用 polygonOffset 压后
-    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    // 地面在跑道下方，远距离容易出现 z-fighting（"跑道/地面闪烁"），用 polygonOffset 压后
+    // V4.0 视觉验收修正：低眼位（驾驶舱约 3.6 m）掠射角下，0.1 m 间隔在对数深度下
+    // 仍会翻转（A320 座舱看出去跑道被草地吞掉，B738 同代码却正常）——间隔加大到
+    // 约 0.29 m 且 offset 因子加倍，掠射角下跑道稳定胜出。
+    polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3,
   });
   let sea = null;
+  let landMesh = null; const landBase = { x: 0, z: 0 }; const landTile = { x: 1750, z: 1750 };
   if (airport.terrain !== 'inland') {
     const land = new THREE.Mesh(new THREE.PlaneGeometry(60000, 90000), landMat);
     land.rotation.x = -Math.PI / 2;
-    land.position.set(-20000, -0.08, -45000);
+    land.position.set(-20000, -0.25, -45000);
     land.receiveShadow = true;
     group.add(land);
+    landMesh = land; landBase.x = -20000; landBase.z = -45000; landTile.x = 2500; landTile.z = 3750;
     sea = new THREE.Mesh(
       new THREE.PlaneGeometry(70000, 90000),
       new THREE.MeshLambertMaterial({ color: 0x1d4e6b })
@@ -119,89 +221,15 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   } else {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(42000, 42000), landMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(0, -0.08, -2000);
+    ground.position.set(0, -0.25, -2000);
     ground.receiveShadow = true;
     group.add(ground);
+    landMesh = ground; landBase.x = 0; landBase.z = -2000;
   }
 
-  // ---------- 跑道 ----------
-  const L = runway.lengthM, W = runway.widthM;
-  const rtex = runwayTexture(runway.id);
-  const rwy = new THREE.Mesh(
-    new THREE.PlaneGeometry(W, L),
-    new THREE.MeshStandardMaterial({ map: rtex, roughness: 0.95 })
-  );
-  rwy.rotation.x = -Math.PI / 2; // 画布底部 = 近端入口（原点侧），编号不镜像
-  rwy.position.set(0, 0.02, -L / 2);
-  rwy.receiveShadow = true;
-  group.add(rwy);
-  // 副跑道（装饰，平行左侧）
-  const rwy2 = new THREE.Mesh(
-    new THREE.PlaneGeometry(W * 0.9, L * 0.95),
-    new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.95 })
-  );
-  rwy2.rotation.x = -Math.PI / 2;
-  rwy2.position.set(-W - 420, 0.015, -L / 2);
-  group.add(rwy2);
-  // 滑行道 + 停机坪
-  const apronMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 1 });
-  const taxi = new THREE.Mesh(new THREE.PlaneGeometry(26, L * 0.7), apronMat);
-  taxi.rotation.x = -Math.PI / 2; taxi.position.set(W / 2 + 130, 0.012, -L * 0.35); group.add(taxi);
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(520, 340), apronMat);
-  apron.rotation.x = -Math.PI / 2; apron.position.set(W / 2 + 330, 0.012, -700); group.add(apron);
-  const link = new THREE.Mesh(new THREE.PlaneGeometry(130, 24), apronMat);
-  link.rotation.x = -Math.PI / 2; link.position.set(W / 2 + 65, 0.012, -500); group.add(link);
+  buildAirportInto(group, airport, runway, timeId, qp);
 
-  // ---------- 跑道灯光（夜航） ----------
-  const lightMat = new THREE.MeshBasicMaterial({ color: timeId === 'night' ? 0xfff6b0 : 0x888866 });
-  const lightGeo = new THREE.BoxGeometry(1.2, 0.5, 1.2);
-  const nLights = Math.floor(L / 90);
-  const lights = new THREE.InstancedMesh(lightGeo, lightMat, nLights * 2);
   const dummy = new THREE.Object3D();
-  let li = 0;
-  for (let i = 0; i < nLights; i++) {
-    for (const s of [-1, 1]) {
-      dummy.position.set(s * (W / 2 + 3), 0.3, -i * 90 - 20);
-      dummy.updateMatrix();
-      lights.setMatrixAt(li++, dummy.matrix);
-    }
-  }
-  group.add(lights);
-  // PAPI 灯（入口左侧 4 个）
-  for (let i = 0; i < 4; i++) {
-    const papi = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 1),
-      new THREE.MeshBasicMaterial({ color: i < 2 ? 0xff4444 : 0xffffff }));
-    papi.position.set(-W / 2 - 12 - i * 4, 0.5, -180);
-    group.add(papi);
-  }
-  // 风向袋
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 7), new THREE.MeshStandardMaterial({ color: 0xcccccc }));
-  pole.position.set(70, 3.5, -260); group.add(pole);
-  const sock = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0xff7722 }));
-  sock.rotation.z = Math.PI / 2 - 0.25; sock.position.set(71.8, 6.6, -260); group.add(sock);
-
-  // ---------- 建筑：航站楼/塔台/机库 ----------
-  const bMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, roughness: 0.8 });
-  const bMat2 = new THREE.MeshStandardMaterial({ color: 0x8e979e, roughness: 0.85 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x274b63, roughness: 0.2, metalness: 0.3 });
-  function building(w, h, d, x, z, m = bMat) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    b.position.set(x, h / 2, z);
-    b.castShadow = !!qp.shadows; b.receiveShadow = true;
-    group.add(b); return b;
-  }
-  const term = building(300, 22, 60, W / 2 + 330, -760);
-  const termGlass = new THREE.Mesh(new THREE.BoxGeometry(300, 10, 61), glassMat);
-  termGlass.position.set(W / 2 + 330, 15, -760); group.add(termGlass);
-  building(180, 14, 45, W / 2 + 300, -560, bMat2);
-  building(120, 12, 80, W / 2 + 380, -980, bMat2);
-  for (let i = 0; i < 4; i++) building(70, 10, 40, W / 2 + 200 + i * 8, -1150 - i * 130, bMat2); // 机库排
-  // 塔台
-  const towerBase = new THREE.Mesh(new THREE.CylinderGeometry(4, 5.5, 38, 10), bMat2);
-  towerBase.position.set(W / 2 + 190, 19, -430); towerBase.castShadow = true; group.add(towerBase);
-  const cab = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 6, 5, 10), glassMat);
-  cab.position.set(W / 2 + 190, 40.5, -430); group.add(cab);
-
   // ---------- 远景：城市与山丘 ----------
   const cityMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ab, roughness: 0.9 });
   const nCity = Math.round(120 * qp.groundDetail);
@@ -287,6 +315,14 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
       if (cm && cm.isInstancedMesh) cm.count = Math.round(cm.instanceMatrix.count * (q.groundDetail >= 1 ? 1 : 0.55));
     },
     update(dt, focusPos) {
+      // V4.0：地面跟随飞机（按纹理瓦片尺寸吸附，避免纹理游移）——远程飞行全程有地面
+      if (landMesh && focusPos) {
+        const H = runway.headingDeg * Math.PI / 180;
+        const lx = focusPos.x * Math.cos(H) + focusPos.z * Math.sin(H);
+        const lz = -focusPos.x * Math.sin(H) + focusPos.z * Math.cos(H);
+        landMesh.position.x = landBase.x + Math.round((lx - landBase.x) / landTile.x) * landTile.x;
+        landMesh.position.z = landBase.z + Math.round((lz - landBase.z) / landTile.z) * landTile.z;
+      }
       if (sun.castShadow && focusPos) {
         sun.position.set(focusPos.x + skyConf.sunPos[0] * 0.12, skyConf.sunPos[1] * 0.12, focusPos.z + skyConf.sunPos[2] * 0.12);
         sun.target.position.copy(focusPos);

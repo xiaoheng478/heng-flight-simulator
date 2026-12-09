@@ -7,6 +7,7 @@ export const WEATHER_PRESETS = [
   { id: 'cloudy',  name: '多云', windKt: 8,  gustKt: 3,  visKm: 20, cdFactor: 1.0,  rain: 0 },
   { id: 'overcast',name: '阴天', windKt: 12, gustKt: 5,  visKm: 12, cdFactor: 1.0,  rain: 0 },
   { id: 'rain',    name: '雨天', windKt: 15, gustKt: 7,  visKm: 5,  cdFactor: 1.04, rain: 1 },
+  { id: 'fog',     name: '雾',   windKt: 4,  gustKt: 0,  visKm: 1.2, cdFactor: 1.0, rain: 0 },
 ];
 
 export const TIME_PRESETS = [

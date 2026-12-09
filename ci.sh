@@ -8,5 +8,6 @@ node tests/fdm.test.mjs
 node tests/straight.test.mjs
 node tests/phase.test.mjs
 node tests/physics.test.mjs
+node tests/v4-systems.test.mjs
 node tests/v3-acceptance.test.mjs
 echo "全部检查通过"

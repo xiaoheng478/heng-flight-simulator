@@ -32,6 +32,49 @@ export function createAudio() {
   let spatial = 0;               // 0 = 外部视角，1 = 驾驶舱
   let lastGearTarget = 1;
   let lastGpwsAt = 0;
+  // V4.0 程序化分层音（无现成 CC0 采样，用噪声整形合成，状态驱动）：
+  // 轮胎滚动 / 刹车尖啸 / 反推轰鸣 / 襟翼伺服
+  let tireNode = null, brakeNode = null, revNode = null, noiseBuf = null, lastFlapTarget = 0;
+
+  function getNoiseBuf(c) {
+    if (noiseBuf) return noiseBuf;
+    const len = c.sampleRate * 2;
+    noiseBuf = c.createBuffer(1, len, c.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    return noiseBuf;
+  }
+  function noiseLayer(filterType, freq, q) {
+    const c = ensure(); if (!c) return null;
+    const src = c.createBufferSource();
+    src.buffer = getNoiseBuf(c); src.loop = true;
+    const f = c.createBiquadFilter();
+    f.type = filterType; f.frequency.value = freq; f.Q.value = q;
+    const g = c.createGain(); g.gain.value = 0;
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start();
+    return { src, gain: g, filter: f };
+  }
+  function buildLayers() {
+    if (tireNode) return;
+    tireNode = noiseLayer('lowpass', 420, 0.6);
+    brakeNode = noiseLayer('bandpass', 2600, 9);
+    revNode = noiseLayer('bandpass', 260, 0.8);
+  }
+  function servoBurst() {
+    const c = ensure(); if (!c || !enabled) return;
+    const src = c.createBufferSource();
+    src.buffer = getNoiseBuf(c);
+    const f = c.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 2.5;
+    f.frequency.setValueAtTime(500, c.currentTime);
+    f.frequency.linearRampToValueAtTime(240, c.currentTime + 0.8);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.10, c.currentTime);
+    g.gain.linearRampToValueAtTime(0, c.currentTime + 0.85);
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(); src.stop(c.currentTime + 0.9);
+  }
 
   function ensure() {
     if (ctx) return ctx;
@@ -132,6 +175,26 @@ export function createAudio() {
     }
     const isJet = ac.engineKind === 'jet';
     buildLoops(isJet);
+    buildLayers();
+    // V4.0 分层音：轮胎滚动（地速驱动）/ 刹车尖啸 / 反推轰鸣
+    if (tireNode) {
+      const gs = Math.abs(d.gsKt || 0);
+      const tg = (d.onGround && gs > 2) ? Math.min(0.30, gs / 150 * 0.30) * (spatial ? 1 : 0.65) : 0;
+      tireNode.gain.gain.setTargetAtTime(tg, c.currentTime, 0.12);
+      tireNode.filter.frequency.setTargetAtTime(300 + gs * 3.2, c.currentTime, 0.2);
+    }
+    if (brakeNode) {
+      const gs = Math.abs(d.gsKt || 0);
+      const bg = (d.onGround && d.brake && gs > 12) ? 0.045 : 0;
+      brakeNode.gain.gain.setTargetAtTime(bg, c.currentTime, 0.08);
+    }
+    if (revNode) {
+      const rg = (d.reverse && d.engineRunning) ? 0.20 * (spatial ? 1 : 0.75) : 0;
+      revNode.gain.gain.setTargetAtTime(rg, c.currentTime, 0.25);
+    }
+    // 襟翼伺服：目标档位变化时触发
+    const ft = d.flapTarget != null ? d.flapTarget : lastFlapTarget;
+    if (ft !== lastFlapTarget) { lastFlapTarget = ft; servoBurst(); }
 
     const running = d.engineRunning ? 1 : 0;
     const n1 = Math.max(0, Math.min(110, (d.n1 || 0) * 100 || (d.rpm || 0)));

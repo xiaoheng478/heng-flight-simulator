@@ -64,11 +64,11 @@ function buildFuselage(ac, M, dims) {
   g.add(body);
 
   // 客舱舷窗（实例化，每侧按舱段间隔排列）
-  const winR = r * 0.115;
+  const winR = r * 0.078;   // V4.0：真实舷窗约 0.25×0.36 m、间距约 0.53 m（旧版大近一倍）
   const winGeo = new THREE.CircleGeometry(winR, 10);
   const tx = [];
   const winY = r * 0.28, winFrom = zNose + noseLen * 2.4 + 1.2, winTo = zTail - tailLen * 1.4;
-  for (let z = winFrom; z < winTo; z += winR * 4.6) {
+  for (let z = winFrom; z < winTo; z += winR * 3.6) {
     for (const s of [-1, 1]) {
       // 贴合机身表面（略高于半径处），法线朝外
       const rr = r * 0.995;
@@ -101,9 +101,12 @@ function buildFuselage(ac, M, dims) {
   brow.position.set(0, r * 0.6, zNose + noseLen * 0.9); cg.add(brow);
   g.add(cg);
 
-  // 机身涂装色带与登机门
-  const band = mesh(new THREE.BoxGeometry(r * 2.02, r * 0.16, L * 0.62), M.accent);
-  band.position.set(0, -r * 0.55, 0); g.add(band);
+  // 机身涂装色带与登机门（V4.0 修正：改为两侧薄条——旧版整宽实心色带会从
+  // 驾驶舱视角越过机头形成一大块红色/蓝色板面，属建模伪影）
+  for (const s of [-1, 1]) {
+    const band = mesh(new THREE.BoxGeometry(0.03, r * 0.16, L * 0.62), M.accent);
+    band.position.set(s * r * 1.0, -r * 0.55, 0); g.add(band);
+  }
   for (const z of [zNose + noseLen * 2.6, zTail - tailLen * 2.2]) {
     for (const s of [-1, 1]) {
       const door = mesh(new THREE.BoxGeometry(0.06, r * 0.85, 1.0), M.darkMetal);
@@ -179,7 +182,21 @@ function buildWing(ac, M, side, dims) {
     piv.add(sp); g.add(piv);
     spoilers.push(piv);
   }
-  return { group: g, flap: flapPivot, aileron: ailPivot, spoilers };
+  // 前缘缝翼（仅喷气客机）：随襟翼位置向前下方伸出（animateAircraft 驱动）
+  let slatPivot = null;
+  if (ac.engineKind === 'jet') {
+    const slatLen = (half - dims.wingRootX) * 0.78;
+    const slat = mesh(new THREE.BoxGeometry(slatLen, dims.thickness * 0.42, 0.38), M.wing);
+    slatPivot = new THREE.Group();
+    const midX = side * (dims.wingRootX + slatLen / 2 + (half - dims.wingRootX) * 0.08);
+    slatPivot.position.set(midX, secs[3].y + 0.03, secs[3].le - 0.10);
+    slat.position.set(0, 0, 0);
+    slatPivot.add(slat);
+    slatPivot.userData.baseY = slatPivot.position.y;
+    slatPivot.userData.baseZ = slatPivot.position.z;
+    g.add(slatPivot);
+  }
+  return { group: g, flap: flapPivot, aileron: ailPivot, spoilers, slat: slatPivot };
 }
 
 // ---------------------------------------------------------------- 发动机
@@ -192,7 +209,7 @@ function buildEngine(ac, M, side, dims) {
     { z: z - dims.engLen * 0.18, w: dims.engR, h: dims.engR * 0.95 },
     { z: z + dims.engLen * 0.25, w: dims.engR * 0.92, h: dims.engR * 0.9 },
     { z: z + dims.engLen * 0.5, w: dims.engR * 0.72, h: dims.engR * 0.7 },
-  ], 18), M.metal);
+  ], 18), M.fuselage);
   nac.position.set(x, y, 0);
   g.add(nac);
   // 进气口内壁（暗色）与风扇叶片
@@ -223,7 +240,7 @@ function buildEngine(ac, M, side, dims) {
   spinner.position.set(x, y, z - dims.engLen * 0.4);
   g.add(spinner);
   // 尾喷口（收敛锥 + 内涵喷口）
-  const nozzle = mesh(new THREE.CylinderGeometry(dims.engR * 0.55, dims.engR * 0.42, dims.engLen * 0.5, 14, 1, true), M.exhaust);
+  const nozzle = mesh(new THREE.CylinderGeometry(dims.engR * 0.55, dims.engR * 0.42, dims.engLen * 0.38, 14, 1, true), M.exhaust);
   nozzle.rotation.x = Math.PI / 2;
   nozzle.position.set(x, y, z + dims.engLen * 0.6);
   g.add(nozzle);
@@ -347,8 +364,14 @@ export function buildAircraftModel(ac) {
     rigs.mainR = buildGearRig(ac, M, 'main', 1, { mainGearX: 1.05, mainGearZ: 0.6 });
     for (const k of Object.keys(rigs)) { parts.gear.add(rigs[k].root); parts.gearRigs[k] = rigs[k]; }
     group.add(parts.gear);
+    // C172 侧面条纹涂装（V4.0）
+    for (const s of [-1, 1]) {
+      const stripe = mesh(new THREE.BoxGeometry(0.02, 0.10, L * 0.62), M.accent);
+      stripe.position.set(s * 0.52, 0.02, 0.4);
+      group.add(stripe);
+    }
     parts.cockpitHide = [fus];
-    group.userData.eye = { x: 0.0, y: 0.55, z: -0.2 };
+    group.userData.eye = { x: -0.35, y: 0.55, z: -L / 2 + (ac.eyeFromNoseM || 2.55) };
     group.userData.gearHeight = gh;
     group.userData.length = L;
     return finish(group, parts, ac);
@@ -448,12 +471,34 @@ export function buildAircraftModel(ac) {
     spoilers: [...wings.L.spoilers, ...wings.R.spoilers],
     eleL: elevs[0], eleR: elevs[1],
     rudder: rudPivot,
+    slatL: wings.L.slat, slatR: wings.R.slat,
   };
+
+  // 涂装标题（V4.0）：机身两侧标题板（画布文字纹理，透明底）
+  {
+    const title = ac.livery === 'ryanair' ? 'RYANAIR' : ac.livery === 'airbus' ? 'AIRBUS A320' : '';
+    if (title) {
+      const tex = canvasTex(1024, 128, (gc, w, h) => {
+        gc.clearRect(0, 0, w, h);
+        gc.fillStyle = ac.livery === 'ryanair' ? '#073590' : '#1b3a6b';
+        gc.font = 'italic 700 84px system-ui, sans-serif';
+        gc.textAlign = 'center'; gc.textBaseline = 'middle';
+        gc.fillText(title, w / 2, h / 2);
+      });
+      tex.premultiplyAlpha = false;
+      const tMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+      for (const s of [-1, 1]) {
+        const tp = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 1.02), tMat);
+        tp.position.set(s * (dims.radius * 1.005), dims.radius * 0.30, -L / 2 + dims.nose * 1.30);
+        tp.rotation.y = s * Math.PI / 2;
+        group.add(tp);
+      }
+    }
+  }
   parts.cockpitHide = [fus.cockpitGlass, fus.body];
 
-  // 备用眼位（无 3D 驾驶舱时用）：落在机长座位、风挡正后方。
-  // V3.0 修复：旧值 z 在客舱中段（-L/2 + nose*1.65），视角会从机舱中间看出去。
-  group.userData.eye = { x: -0.55, y: dims.radius * 0.34 + 0.30, z: -L / 2 + dims.nose * 0.98 };
+  // 备用眼位（无 3D 驾驶舱时用）：机长座位、风挡正后方（距机头取机型数据）
+  group.userData.eye = { x: -0.42, y: dims.radius * 0.34 + 0.30, z: -L / 2 + (ac.eyeFromNoseM || dims.nose * 0.98) };
   group.userData.gearHeight = ac.gearHeightM || 3.4;
   group.userData.length = L;
   group.userData.dims = dims;
@@ -513,6 +558,14 @@ export function animateAircraft(parts, st, d, dtReal) {
     // 扰流板：地面刹车或接地后展开，空中只有减速板（此处按刹车与起飞前滑跑状态使用）
     const spTarget = (d.speedbrake ? 1 : 0);
     for (const sp of (s.spoilers || [])) sp.rotation.x = -spTarget * 42 * D2R;
+    // 缝翼：随襟翼实际位置伸出（前下方）
+    const fMaxS = Math.max(...(st.ac.flapSteps || [1]));
+    const fNormS = Math.min(1, Math.max(0, (st.flapPos || 0) / (fMaxS || 1)));
+    for (const sl of [s.slatL, s.slatR]) {
+      if (!sl) continue;
+      sl.position.z = sl.userData.baseZ - fNormS * 0.22;
+      sl.position.y = sl.userData.baseY - fNormS * 0.07;
+    }
   }
   // 发动机风扇：N1 越高转得越快（视觉上限制到 ~40 Hz 避免频闪）
   for (const e of parts.engines || []) {

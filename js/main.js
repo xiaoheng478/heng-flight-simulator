@@ -4,6 +4,8 @@ import { AIRCRAFT, getAircraft } from './data/aircraft.js';
 import { AIRPORTS, getAirport } from './data/airports.js';
 import { WEATHER_PRESETS, TIME_PRESETS, getWeather, windVector } from './sim/weather.js';
 import { createFlight, stepFlight, getBasis, isaDensity } from './sim/fdm.js';
+import { buildPlan, localToWorld, haversineKm } from './sim/route.js';
+import { createAutopilot, stepAutopilot } from './sim/autopilot.js';
 import { takeoffRollM, landingRollM, runwayCheck, vrKtAtWeight } from './sim/perf.js';
 import { startEngine, stopEngine } from './sim/engine.js';
 import { scoreFlight } from './sim/scoring.js';
@@ -24,6 +26,7 @@ if (URL_PARAMS.get('theme') === 'light') document.body.classList.add('theme-ligh
 const cfg = {
   aircraftId: 'c172', airportId: 'zggg', runwayIdx: 0,
   weatherId: 'clear', timeId: 'day', windDirDeg: 23, fuelFrac: 0.6,
+  destId: '', cruiseAltFt: 35000, pax: 120, cargoKg: 1500,   // V4.0 航班模式
 };
 
 let screen = 'menu';
@@ -81,11 +84,74 @@ function renderCustom() {
   cardRow($('selTime'), TIME_PRESETS.map(t => ({ t: t.name, s: '' })),
     i => TIME_PRESETS[i].id === cfg.timeId, i => { cfg.timeId = TIME_PRESETS[i].id; renderCustom(); });
 
+  // V4.0：目的地与巡航高度（航班模式）
+  const destItems = [{ t: '无目的地', s: '本场起降训练' },
+    ...AIRPORTS.filter(a => a.id !== cfg.airportId).map(a => ({
+      t: `${a.name} · ${a.icao}`, s: `距出发地 ${Math.round(haversineKm(ap.lat, ap.lon, a.lat, a.lon))} km`,
+    }))];
+  cardRow($('selDest'), destItems,
+    i => (i === 0 ? cfg.destId === '' : AIRPORTS.filter(a => a.id !== cfg.airportId)[i - 1].id === cfg.destId),
+    i => {
+      cfg.destId = i === 0 ? '' : AIRPORTS.filter(a => a.id !== cfg.airportId)[i - 1].id;
+      renderCustom();
+    });
+  const cruiseOpts = getAircraft(cfg.aircraftId).engineKind === 'jet' ? [39000, 35000, 31000, 27000] : [11000, 8500, 6500];
+  if (!cruiseOpts.includes(cfg.cruiseAltFt)) cfg.cruiseAltFt = cruiseOpts[0];
+  cardRow($('selCruise'), cruiseOpts.map(f => ({ t: `${f.toLocaleString()} ft`, s: `约 ${Math.round(f * 0.3048)} m` })),
+    i => cruiseOpts[i] === cfg.cruiseAltFt, i => { cfg.cruiseAltFt = cruiseOpts[i]; renderCustom(); });
+
   $('windDirVal').textContent = `${cfg.windDirDeg}°`;
   const ac = getAircraft(cfg.aircraftId);
   $('customSpec').innerHTML = specTable(ac) + perfRowsHtml(ac, getAirport(cfg.airportId), getAirport(cfg.airportId).runways[cfg.runwayIdx]);
   $('fuelVal').textContent = `${Math.round(cfg.fuelFrac * 100)}%（约 ${Math.round(ac.fuelCapKg * cfg.fuelFrac)} kg）`;
+  // 载荷滑块范围随机型
+  $('paxRange').max = ac.maxPax || 180;
+  if (cfg.pax > (ac.maxPax || 180)) cfg.pax = ac.maxPax || 180;
+  $('paxRange').value = cfg.pax;
+  $('cargoRange').max = ac.id === 'c172' ? 200 : 8000;
+  if (cfg.cargoKg > +$('cargoRange').max) cfg.cargoKg = +$('cargoRange').max;
+  $('cargoRange').value = cfg.cargoKg;
+  $('paxVal').textContent = `${cfg.pax} 人（约 ${cfg.pax * 84} kg）`;
+  $('cargoVal').textContent = `${cfg.cargoKg} kg`;
+  updatePlanSummary();
 }
+
+// V4.0：航班计划摘要（距离/时间/燃油/重量与重心检查，全部实时计算）
+function currentPlan() {
+  if (!cfg.destId || cfg.destId === cfg.airportId) return null;
+  const ac = getAircraft(cfg.aircraftId);
+  const dep = getAirport(cfg.airportId);
+  const dest = getAirport(cfg.destId);
+  return buildPlan({
+    depAp: dep, depRwy: dep.runways[cfg.runwayIdx], destAp: dest, destRwy: dest.runways[0],
+    aircraft: ac, cruiseAltFt: cfg.cruiseAltFt,
+    fuelKg: Math.round(ac.fuelCapKg * cfg.fuelFrac), pax: cfg.pax, cargoKg: cfg.cargoKg,
+  });
+}
+function updatePlanSummary() {
+  const el = $('planSummary');
+  if (!el) return;
+  const plan = currentPlan();
+  if (!plan) { el.innerHTML = '<p class="note">本场飞行模式：选择目的地机场即可生成完整航班计划（航路、燃油、重量检查）。</p>'; return; }
+  const c = plan.checks;
+  const warn = [];
+  if (c.overMtow) warn.push(`⚠ 起飞重量 ${c.towKg.toLocaleString()} kg 超过最大起飞重量`);
+  if (c.overMlw) warn.push(`⚠ 预计着陆重量 ${c.ldwKg.toLocaleString()} kg 超过最大着陆重量`);
+  if (c.fuelShort) warn.push(`⚠ 燃油不足：需要约 ${plan.fuelNeededKg.toLocaleString()} kg（含备份）`);
+  if (c.cgOut) warn.push(`⚠ 重心 ${c.cgMac}%MAC 超出包线`);
+  el.innerHTML = `<h4>航班计划 ${plan.depIcao} → ${plan.destIcao}</h4>
+    <div class="spec-grid">
+      <span>大圆距离</span><b>${plan.distanceKm} km</b>
+      <span>初始航向</span><b>${plan.bearingDeg}°</b>
+      <span>预计飞行时间</span><b>${plan.eteMin} 分钟</b>
+      <span>航段耗油（估算）</span><b>${plan.fuelTripKg.toLocaleString()} kg</b>
+      <span>所需燃油（含 45 分钟备份）</span><b>${plan.fuelNeededKg.toLocaleString()} kg</b>
+      <span>起飞重量 / 重心</span><b>${c.towKg.toLocaleString()} kg / ${c.cgMac}%MAC</b>
+    </div>
+    ${warn.length ? `<p class="note" style="color:#e0653a">${warn.join('<br>')}</p>` : '<p class="note" style="color:#3a7d44">✓ 重量、燃油与重心检查通过</p>'}`;
+}
+$('paxRange').addEventListener('input', (e) => { cfg.pax = +e.target.value; $('paxVal').textContent = `${cfg.pax} 人（约 ${cfg.pax * 84} kg）`; updatePlanSummary(); });
+$('cargoRange').addEventListener('input', (e) => { cfg.cargoKg = +e.target.value; $('cargoVal').textContent = `${cfg.cargoKg} kg`; updatePlanSummary(); });
 $('windDir').addEventListener('input', (e) => { cfg.windDirDeg = +e.target.value; $('windDirVal').textContent = `${cfg.windDirDeg}°`; });
 $('fuelFrac').addEventListener('input', (e) => {
   cfg.fuelFrac = +e.target.value / 100;
@@ -830,21 +896,26 @@ async function startFlight() {
     setLoad(30, '正在生成机场与地形…');
     await frame();
     if (flight) cleanupFlight();
-    const world = createWorld(THREE, { airport: ap, runway: rwy, weather: wx, timeId: cfg.timeId, quality: qp });
+    // V4.0：航班模式——生成计划，目的地机场按真实方位/标高一并渲染
+    const plan = currentPlan();
+    let destOpt = null;
+    if (plan) {
+      const dw = localToWorld(plan.destLocal.x, plan.destLocal.z, rwy.headingDeg);
+      destOpt = { airport: plan.destAp, runway: plan.destRwy, worldPos: dw, relElevM: plan.destGroundRelM };
+    }
+    const world = createWorld(THREE, { airport: ap, runway: rwy, weather: wx, timeId: cfg.timeId, quality: qp, dest: destOpt });
     if (renderer) applyEnvironment(world.scene);
 
     setLoad(55, '正在装配飞机…');
     await frame();
     const built = buildAircraftModel(ac);
     world.scene.add(built.group);
-    // V2.1：驾驶舱内部 3D 场景（仅驾驶舱视角可见，外部视角隐藏以省 Draw Calls）
+    // 驾驶舱内部 3D 场景（V4.0：三机型均有，按机型家族分型；仅驾驶舱视角可见）
     let cockpit = null;
     try {
-      if (ac.id !== 'c172') {
-        cockpit = buildCockpit(ac);
-        built.group.add(cockpit.group);
-        built.parts.cockpit = cockpit;
-      }
+      cockpit = buildCockpit(ac);
+      built.group.add(cockpit.group);
+      built.parts.cockpit = cockpit;
     } catch (e) { console.warn('cockpit build failed', e); cockpit = null; }
 
     setLoad(75, '正在初始化飞行动力学…');
@@ -854,6 +925,7 @@ async function startFlight() {
       fuelKg: Math.round(ac.fuelCapKg * cfg.fuelFrac),
       weatherPreset: wx, windDirDeg: cfg.windDirDeg,
       assist: settings.assist,
+      plan, pax: cfg.pax, cargoKg: cfg.cargoKg,
     });
     st._startWall = new Date().toISOString();
     // 起飞性能核对：跑道余量不足就直接提示（不隐藏，玩家要自己判断是否还要起飞）
@@ -879,9 +951,14 @@ async function startFlight() {
       orbit: { yaw: 0.6, pitch: 0.25, dist: ac.lengthM * 2.2 },
       chasePos: null, lastHud: 0, saved: false, crashTimer: 0,
       toastFlags: {}, timeId: cfg.timeId, wasOnGround: true,
+      ap: createAutopilot(), simRate: 1, revOn: false, prevSnap: null,   // V4.0
     };
     // 先跑一步物理：确保 derived 完整，加载遮罩消失前不会露出 NaN
     stepFlight(st, { throttle: 0, elevator: 0, aileron: 0, rudder: 0, brake: false }, 1 / 60);
+    syncApBtns();
+    $('btnRate').innerHTML = '速率<br>1×';
+    $('btnRev').classList.remove('toggled');
+    $('btnFail').classList.remove('toggled');
     $('hudLeft').textContent = '';
     $('hudRight').textContent = '';
     const gc = $('gauges').getContext('2d');
@@ -1033,6 +1110,82 @@ function bindFlightUI() {
   };
   bb.onclick = toggleParkBrake;
   $('btnFinish').onclick = () => endFlight(true);
+  // ---- V4.0：自动驾驶 / 反推 / 速率 / 故障模拟 ----
+  const apTap = {};
+  const apModeTap = (key, engage, adjust) => {
+    const now = performance.now();
+    const dbl = now - (apTap[key] || 0) < 400;
+    apTap[key] = now;
+    const ap = flight.ap, st = flight.st;
+    if (dbl && ap[key]) { ap[key] = false; return; }       // 双击断开该模式
+    if (!ap[key]) { ap[key] = true; ap.on = true; engage(ap, st); }
+    else adjust(ap, st);
+  };
+  $('apMaster').onclick = () => {
+    if (!flight) return;
+    const ap = flight.ap, st = flight.st;
+    ap.on = !ap.on;
+    if (ap.on && !ap.hdg && !ap.alt && !ap.vs && !ap.spd && !ap.lnav) {
+      ap.hdg = true; ap.tgtHdgDeg = Math.round(st.heading);
+      ap.alt = true; ap.tgtAltM = st.ap.elevM + st.pos.y;
+    }
+    if (st.onGround && ap.on) { ap.on = false; toast('自动驾驶只能在空中接通', 2200); }
+    syncApBtns();
+  };
+  $('apHdg').onclick = () => flight && apModeTap('hdg',
+    (ap, st) => { ap.tgtHdgDeg = Math.round(st.heading); },
+    (ap) => { ap.tgtHdgDeg = (ap.tgtHdgDeg + 15) % 360; }) || syncApBtns();
+  $('apAlt').onclick = () => flight && apModeTap('alt',
+    (ap, st) => { ap.vs = false; ap.tgtAltM = Math.round((st.ap.elevM + st.pos.y) / 30.48) * 30.48; },
+    (ap) => { ap.tgtAltM = Math.min(12500, ap.tgtAltM + 610); }) || syncApBtns();
+  $('apVs').onclick = () => flight && apModeTap('vs',
+    (ap) => { ap.alt = false; ap.tgtVsFpm = 1000; },
+    (ap) => { ap.tgtVsFpm = ap.tgtVsFpm === 1000 ? 0 : ap.tgtVsFpm === 0 ? -1000 : 1000; }) || syncApBtns();
+  $('apSpd').onclick = () => flight && apModeTap('spd',
+    (ap, st) => { ap.tgtSpdKt = Math.round(st.derived.iasKt / 5) * 5; },
+    (ap, st) => { ap.tgtSpdKt = Math.min(st.ac.vneKt - 15, ap.tgtSpdKt + 10); }) || syncApBtns();
+  $('apLnav').onclick = () => {
+    if (!flight) return;
+    if (!flight.st.plan) { toast('无航班计划：在自定义飞行里选择目的地后可用 LNAV', 3200); return; }
+    flight.ap.lnav = !flight.ap.lnav;
+    if (flight.ap.lnav) flight.ap.on = true;
+    syncApBtns();
+  };
+  $('btnRev').onclick = () => {
+    if (!flight) return;
+    if (flight.st.ac.engineKind !== 'jet') { toast('活塞机没有反推', 2000); return; }
+    flight.revOn = !flight.revOn;
+    $('btnRev').classList.toggle('toggled', flight.revOn);
+    toast(flight.revOn ? '反推已打开（仅地面有效）' : '反推已关闭', 1800);
+  };
+  $('btnRate').onclick = () => {
+    if (!flight) return;
+    flight.simRate = flight.simRate === 1 ? 2 : flight.simRate === 2 ? 4 : 1;
+    $('btnRate').innerHTML = `速率<br>${flight.simRate}×`;
+    toast(`模拟速率 ${flight.simRate}×`, 1500);
+  };
+  $('btnFail').onclick = () => {
+    if (!flight) return;
+    const eng = flight.st.eng;
+    eng.failed = !eng.failed;
+    $('btnFail').classList.toggle('toggled', eng.failed);
+    toast(eng.failed ? '⚠ 发动机故障（训练模式）：推力将衰减至零' : '发动机故障已排除', 3200);
+  };
+  $('btnBird').onclick = () => {
+    if (!flight) return;
+    const st = flight.st, d = st.derived;
+    const inRoll = st.onGround && d.gsKt > 40;
+    const lowAlt = !st.onGround && d.altAglM < 900;
+    if (!inRoll && !lowAlt) { toast('鸟击模拟：在起飞滑跑或 3000 ft 以下低空点按才触发', 3000); return; }
+    toast('🦅 鸟击！发动机吸入鸟群…', 2600);
+    setTimeout(() => {
+      if (!flight) return;
+      flight.st.eng.failed = true;
+      flight.st.damaged = true;
+      flight.st.stats.events.push({ t: Math.round(flight.st.stats.totalTime), text: '鸟击：发动机故障' });
+      $('btnFail').classList.add('toggled');
+    }, 700);
+  };
   $('pauseSens').addEventListener('input', (e) => {
     settings.sensitivity = +e.target.value / 100;
     input.sensitivity = settings.sensitivity;
@@ -1152,12 +1305,23 @@ function loop(ts) {
   const st = flight.st;
   if (!flight.paused && !flight.over) {
     const ctl = flight.input.update(dtReal);
+    // V4.0 自动驾驶：飞行员大幅操纵立即断开 AP（真机式人工优先）
+    if (flight.ap && flight.ap.on && (Math.abs(ctl.elevator) > 0.35 || Math.abs(ctl.aileron) > 0.35)) {
+      flight.ap.on = false;
+      toast('自动驾驶已断开（人工操纵优先）', 2200);
+      syncApBtns();
+    }
+    if (flight.ap) stepAutopilot(flight.ap, st, ctl, dtReal);
+    ctl.reverse = flight.revOn;
+    // 渲染插值快照（步进前状态）
+    flight.prevSnap = { x: st.pos.x, y: st.pos.y, z: st.pos.z, pitch: st.pitch, roll: st.roll, heading: st.heading };
     // 物理以固定 1/60 步长推进（内部再细分子步）
     // 用真实帧间隔补步：慢设备上宁可多算几步物理，也不能让飞机变慢动作
-    flight.acc = (flight.acc || 0) + rawDt;
+    flight.acc = (flight.acc || 0) + rawDt * (flight.simRate || 1);
     let n = 0;
-    while (flight.acc >= 1 / 60 && n < 30) { stepFlight(st, ctl, 1 / 60); flight.acc -= 1 / 60; n++; }
-    if (n === 30) flight.acc = 0;
+    const maxSteps = 30 * (flight.simRate || 1);
+    while (flight.acc >= 1 / 60 && n < maxSteps) { stepFlight(st, ctl, 1 / 60); flight.acc -= 1 / 60; n++; }
+    if (n === maxSteps) flight.acc = 0;
     // 驻车刹车未松时推油门，飞机不会动：必须给出明确提示，否则玩家会以为"油门失灵/飞机卡住"
     const gsNow = st.derived.gsKt || 0;
     if (st.parkBrake && st.onGround && gsNow < 2 && ctl.throttle > 0.25) {
@@ -1184,6 +1348,22 @@ function loop(ts) {
   }
   d.speedbrake = !!(st.onGround && ((flight.input.ctl.brake || flight.input.brakeTouch) ||
     (st.stats.touchdown && (st.stats.totalTime - (st.stats.touchdownAt || 0)) < 3)));
+  // V4.0 渲染插值：物理 60 Hz 与显示刷新率（90/120 Hz）解耦，姿态/位置在
+  // 相邻两个物理状态间平滑过渡，消除高刷屏上的阶梯感（抽搐来源之一）。
+  const snap = flight.prevSnap;
+  let savedState = null;
+  if (snap && !flight.paused && !flight.over) {
+    const alpha = Math.min(1, Math.max(0, (flight.acc || 0) / (1 / 60)));
+    if (alpha < 1) {
+      savedState = { x: st.pos.x, y: st.pos.y, z: st.pos.z, pitch: st.pitch, roll: st.roll, heading: st.heading };
+      const L = (a, b) => a + (b - a) * alpha;
+      st.pos.x = L(snap.x, st.pos.x); st.pos.y = L(snap.y, st.pos.y); st.pos.z = L(snap.z, st.pos.z);
+      st.pitch = L(snap.pitch, st.pitch); st.roll = L(snap.roll, st.roll);
+      let dh = st.heading - snap.heading;
+      while (dh > 180) dh -= 360; while (dh < -180) dh += 360;
+      st.heading = snap.heading + dh * alpha;
+    }
+  }
   const { f, r, u } = getBasis(st);
   const grp = flight.built.group;
   const gearH = grp.userData.gearHeight;
@@ -1197,6 +1377,10 @@ function loop(ts) {
   const negF = { x: -f.x, y: -f.y, z: -f.z };
   tmpM.makeBasis(new THREE.Vector3(r.x, r.y, r.z), new THREE.Vector3(u.x, u.y, u.z), new THREE.Vector3(negF.x, negF.y, negF.z));
   grp.quaternion.setFromRotationMatrix(tmpM);
+  if (savedState) {   // 恢复真实物理状态（插值只影响这一帧的渲染变换）
+    st.pos.x = savedState.x; st.pos.y = savedState.y; st.pos.z = savedState.z;
+    st.pitch = savedState.pitch; st.roll = savedState.roll; st.heading = savedState.heading;
+  }
   // V2.1：可动部件统一由 animateAircraft 驱动（襟翼/副翼/升降舵/方向舵/扰流板/
   // 起落架收放与舱门/轮胎滚动/风扇/螺旋桨），全部读同一个飞行状态
   const parts = flight.built.parts;
@@ -1221,8 +1405,8 @@ function loop(ts) {
     const ey = acPos.y + r.y * eye.x + u.y * eye.y - f.y * eye.z;
     const ez = acPos.z + r.z * eye.x + u.z * eye.y - f.z * eye.z;
     wantPos.set(ex, ey, ez);
-    // 视线：机头方向略下压，兼顾跑道与仪表台
-    wantLook.set(ex + f.x * 40 - u.x * 3.2, ey + f.y * 40 - u.y * 3.2, ez + f.z * 40 - u.z * 3.2);
+    // 视线：机头方向略下压（V4.0 加大下压角，地面时能看到前方跑道）
+    wantLook.set(ex + f.x * 40 - u.x * 4.8, ey + f.y * 40 - u.y * 4.8, ez + f.z * 40 - u.z * 4.8);
     cam.up.set(u.x, u.y, u.z);
     cam.fov = Math.min(72, 62 + Math.abs(st.pitch) * 0.06);
   } else if (flight.camMode === 1) {
@@ -1272,6 +1456,8 @@ function loop(ts) {
     throttle: flight.input.ctl.throttle,
     gearTarget: st.gearTarget, ias: d.iasKt, gsKt: d.gsKt,
     altAgl: d.altAglM, vsMs: d.vsMs,
+    onGround: st.onGround, brake: !!(flight.input.ctl.brake || flight.input.brakeTouch),
+    reverse: !!st.reverse, flapTarget: st.flapTarget,
   }, dtReal);
   if (st.onGround && flight.wasOnGround === false && st.stats.touchdown) {
     audio.touchdown(st.stats.touchdown.sinkMs);
@@ -1280,6 +1466,7 @@ function loop(ts) {
   flight.world.update(dtReal, acPos);
   if (renderer) renderer.render(flight.world.scene, cam);
   else if (ctx2d) draw2D(st, d, dtReal);
+
 
   // HUD（约 8Hz）：derived 未就绪时整段跳过，屏幕上不会出现 NaN
   if (now - flight.lastHud > 120 && derivedReady(d)) {
@@ -1293,6 +1480,20 @@ function loop(ts) {
       `空速 <b>${Math.round(finite(spd))}</b> ${metric ? 'km/h' : 'kt'}<br>高度 <b>${Math.round(finite(alt))}</b> ${metric ? 'm' : 'ft'}<br>航向 <b>${hdg}°</b> · 升降 <b>${vs >= 0 ? '+' : ''}${Math.round(finite(vs))}</b> ${metric ? 'm/s' : 'fpm'}<br>阶段 <b>${d.phaseLabel || '停机'}</b>`;
     $('hudRight').innerHTML =
       `${st.ac.short} · ${st.ap.icao} ${st.rwy.id}<br>燃油 <b>${Math.round(finite(d.fuelKg))}</b> kg · ${st.wx.name}<br>${st.onGround ? '地面' : '空中'} · ${d.engineRunning ? '发动机运转' : '发动机停车'}`;
+    // V4.0：导航信息条（航班模式）+ AP 状态
+    const navEl = $('hudNav');
+    if (st.nav && st.plan) {
+      const ap = flight.ap;
+      const apTxt = ap && ap.on
+        ? `<br><span class="ap-on">AP</span> ${ap.lnav ? 'LNAV ' : ''}${ap.hdg ? `HDG ${String(Math.round(ap.tgtHdgDeg)).padStart(3, '0')} ` : ''}${ap.alt ? `ALT ${Math.round(ap.tgtAltM * 3.28084)} ft ` : ''}${ap.vs ? `VS ${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm} ` : ''}${ap.spd ? `SPD ${ap.tgtSpdKt} kt` : ''}`
+        : '';
+      navEl.innerHTML = `✈ <b>${st.plan.depIcao} → ${st.plan.destIcao}</b> · 下一航点 <b>${st.nav.nextName}</b> ${st.nav.distNextKm} km · 剩余 <b>${st.nav.distRemainKm} km</b> · ETA <b>${st.nav.etaMin} min</b> · 目的地天气 ${st.wx.name}${apTxt}`;
+      navEl.classList.remove('hidden');
+    } else if (flight.ap && flight.ap.on) {
+      const ap = flight.ap;
+      navEl.innerHTML = `<span class="ap-on">AP</span> ${ap.hdg ? `HDG ${String(Math.round(ap.tgtHdgDeg)).padStart(3, '0')} ` : ''}${ap.alt ? `ALT ${Math.round(ap.tgtAltM * 3.28084)} ft ` : ''}${ap.vs ? `VS ${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm} ` : ''}${ap.spd ? `SPD ${ap.tgtSpdKt} kt` : ''}`;
+      navEl.classList.remove('hidden');
+    } else navEl.classList.add('hidden');
     // 驾驶舱视角：3D 显示屏已经取代悬浮仪表条，不再重复绘制（也省一次 canvas 重绘）
     const gaugeOn = settings.showGauges && flight.camMode !== 0;
     if (gaugeOn) drawInstruments($('gauges'), d, st.ac, flight.input.ctl, gearWarnCheck(st), settings.units);
@@ -1372,6 +1573,8 @@ function endFlight(stopped) {
     const row = (k, v) => `<div class="row"><span>${k}</span><b>${v}</b></div>`;
     const mmss = (sec) => `${Math.floor(finite(sec) / 60)}分${Math.round(finite(sec) % 60)}秒`;
     $('resultStats').innerHTML =
+      (st.plan ? row('航班', `${st.plan.depIcao} → ${st.plan.destIcao}（计划 ${st.plan.distanceKm} km / ${st.plan.eteMin} 分钟）`) +
+        row('航班完成', s.arrived ? `✓ 已到达目的地 ${st.plan.destIcao}` : '未到达目的地') : '') +
       row('飞机 / 机场', `${st.ac.name} · ${st.ap.name} ${st.rwy.id} 跑道`) +
       row('飞行时间', mmss(s.totalTime) + `（空中 ${mmss(s.airborneTime)}）`) +
       row('最大高度', `${Math.round(finite(s.maxAltMsl))} m / ${Math.round(finite(s.maxAltMsl) * 3.28084)} ft`) +
@@ -1471,3 +1674,23 @@ window.__HFS = {
     endFlight(!!(st && st.stats.wasAirborne && st.onGround && st.derived && st.derived.gsKt < 0.5));
   },
 };
+
+// V4.0：自动驾驶面板状态同步（接通模式高亮 + 目标值标签）
+function syncApBtns() {
+  if (!flight || !flight.ap) return;
+  const ap = flight.ap;
+  const set = (id, on) => { const b = $(id); if (b) b.classList.toggle('on', !!on); };
+  set('apMaster', ap.on);
+  set('apHdg', ap.on && ap.hdg);
+  set('apAlt', ap.on && ap.alt);
+  set('apVs', ap.on && ap.vs);
+  set('apSpd', ap.on && ap.spd);
+  set('apLnav', ap.on && ap.lnav);
+  const panel = $('apPanel');
+  if (panel) panel.classList.toggle('open', !!ap.on);   // 移动端：AP 接通时展开模式键
+  const t = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+  t('apHdgVal', ap.hdg ? String(Math.round(ap.tgtHdgDeg)).padStart(3, '0') : '---');
+  t('apAltVal', ap.alt ? `${Math.round(ap.tgtAltM * 3.28084)}` : '---');
+  t('apVsVal', ap.vs ? `${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm}` : '0');
+  t('apSpdVal', ap.spd ? `${ap.tgtSpdKt}` : '---');
+}

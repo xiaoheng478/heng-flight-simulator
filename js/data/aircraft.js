@@ -11,7 +11,14 @@ export const AIRCRAFT = [
     modelKind: 'procedural-basic',
     modelNote: '程序化基础模型（上单翼/前三点起落架/单螺旋桨）',
     mtowKg: 1157,          // 最大起飞重量（POH）
+    mlwKg: 1157,           // 最大着陆重量（172S 与 MTOW 相同）
     emptyKg: 767,          // 空机重量（POH）
+    maxPax: 3,             // 驾驶员之外乘员
+    cgMacRange: [10, 26],  // 重心范围（%MAC 近似，POH 包线折算）
+    cgBaseMac: 18,
+    cockpitStyle: 'ga',    // 通用航空圆表驾驶舱
+    eyeFromNoseM: 2.55,    // 驾驶员眼位距机头
+    livery: 'cessna',
     fuelCapKg: 144,        // 可用燃油 53 美制加仑 ≈ 144 kg
     fuelCapL: 201,
     engine: 'Lycoming IO-360-L2A 活塞发动机',
@@ -65,9 +72,16 @@ export const AIRCRAFT = [
     modelKind: 'procedural-basic',
     modelNote: '程序化基础模型（下单翼/双发翼下吊舱/可收放起落架）',
     mtowKg: 78000,         // 公开规格（A320-200 最大起飞重量 77-78 t）
+    mlwKg: 64500,          // 最大着陆重量（公开规格 64.5 t）
     emptyKg: 42600,        // OEW 公开量级
-    fuelCapKg: 24210,      // 26,730 L 航油 ≈ 24,210 kg（密度 0.8）
-    fuelCapL: 26730,
+    maxPax: 180,           // 最大载客（高密度布局）
+    cgMacRange: [15, 40],  // 重心范围 %MAC（FCOM 包线近似）
+    cgBaseMac: 25,
+    cockpitStyle: 'airbus',// 空客侧杆电传驾驶舱
+    eyeFromNoseM: 3.35,
+    livery: 'airbus',
+    fuelCapKg: 21400,      // 27,200 L 航油 ≈ 21,400 kg（密度 0.785）
+    fuelCapL: 27200,
     engine: '2 × CFM56-5B4/P 涡扇发动机',
     engineKind: 'jet',
     maxThrustN: 2 * 120000, // 每台约 120 kN（26,700 lbf）
@@ -116,7 +130,14 @@ export const AIRCRAFT = [
     modelKind: 'procedural-basic',
     modelNote: '程序化基础模型（下单翼/双发翼下吊舱/可收放起落架）',
     mtowKg: 79015,         // 公开规格
+    mlwKg: 66361,          // 最大着陆重量（公开规格 146,300 lb）
     emptyKg: 41413,
+    maxPax: 189,           // 最大载客
+    cgMacRange: [10, 33],  // 重心范围 %MAC（FCOM 包线近似）
+    cgBaseMac: 24,
+    cockpitStyle: 'boeing',// 波音驾驶盘驾驶舱
+    eyeFromNoseM: 3.20,
+    livery: 'ryanair',
     fuelCapKg: 20896,      // 26,020 L ≈ 20,896 kg
     fuelCapL: 26020,
     engine: '2 × CFM56-7B26 涡扇发动机',
@@ -133,7 +154,7 @@ export const AIRCRAFT = [
     stallFlapsKt: 108,
     rotateKt: 150,
     v1Kt: 145, vrKt: 150, v2Kt: 155,
-    vfeByStep: [0, 250, 250, 200, 165, 165],  // Flap 1/5/15/30/40
+    vfeByStep: [0, 250, 250, 200, 175, 162],  // Flap 1/5/15/30/40（FCOM 公开限制值）
     landingRollM: 1400,
     cruiseKt: 450,
     vneKt: 340,            // VMO 近似（低空）

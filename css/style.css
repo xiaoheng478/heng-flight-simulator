@@ -253,3 +253,32 @@ body.theme-light .load-title { color: #12202c; }
   0%, 100% { box-shadow: 0 0 0 0 rgba(232,178,58,0.0); border-color: var(--line); }
   50% { box-shadow: 0 0 0 6px rgba(232,178,58,0.25); border-color: #e8b23a; }
 }
+
+/* V4.0：导航信息条 / 自动驾驶面板 / 扩展按钮 */
+#hudNav {
+  position: absolute; top: 108px; left: 50%; transform: translateX(-50%);
+  background: rgba(8, 14, 20, 0.72); color: #cfe6f5; border: 1px solid rgba(120, 180, 220, 0.35);
+  border-radius: 10px; padding: 6px 14px; font-size: 13px; line-height: 1.5; text-align: center;
+  pointer-events: none; z-index: 6; white-space: nowrap;
+}
+#hudNav b { color: #ffd75e; }
+#hudNav .ap-on { color: #3ef08a; }
+#apPanel {
+  position: absolute; top: 148px; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: row; gap: 6px; z-index: 7;
+}
+#extraBtns {
+  position: absolute; top: 168px; left: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 7;
+}
+#apPanel .tbtn, #extraBtns .tbtn { width: 62px; min-height: 44px; font-size: 12px; }
+.tbtn.apb.on { background: rgba(28, 96, 52, 0.85); border-color: #3ef08a; color: #d9ffe9; }
+.tbtn.toggled { background: rgba(120, 72, 20, 0.85); border-color: #f2c94c; }
+@media (max-width: 700px) {
+  #hudNav { top: 96px; font-size: 11px; max-width: 94vw; white-space: normal; }
+  #apPanel { top: auto; bottom: 100px; left: 50%; right: auto; transform: translateX(-50%); flex-direction: row; }
+  #apPanel .apb { display: none; }
+  #apPanel #apMaster { display: block; }
+  #apPanel.open .apb { display: block; }
+  #extraBtns { top: auto; bottom: 210px; left: 6px; }
+  #apPanel .tbtn, #extraBtns .tbtn { width: 54px; min-height: 40px; font-size: 11px; }
+}

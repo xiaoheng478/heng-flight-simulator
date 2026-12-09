@@ -137,7 +137,10 @@ export function makeMaterials(kind) {
     wing: new THREE.MeshStandardMaterial({
       map: skin.map, color: 0xffffff, metalness: 0.32, roughness: 0.5, envMapIntensity: 0.9,
     }),
-    accent: new THREE.MeshStandardMaterial({ color: 0x1f4f86, metalness: 0.35, roughness: 0.45 }),
+    accent: new THREE.MeshStandardMaterial({
+      color: kind === 'b738' ? 0x073590 : kind === 'c172' ? 0xa02318 : 0x1b3a6b,
+      metalness: 0.35, roughness: 0.45,
+    }),
     glass: new THREE.MeshPhysicalMaterial({
       color: 0x101820, metalness: 0.1, roughness: 0.08, transparent: true, opacity: 0.65,
       clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.4, side: THREE.DoubleSide,
@@ -147,7 +150,7 @@ export function makeMaterials(kind) {
     tire: new THREE.MeshStandardMaterial({ map: tireTexture(), color: 0xffffff, metalness: 0.05, roughness: 0.85 }),
     hub: new THREE.MeshStandardMaterial({ color: 0x9aa1a8, metalness: 0.9, roughness: 0.28 }),
     fan: new THREE.MeshStandardMaterial({ color: 0x2a2f35, metalness: 0.9, roughness: 0.35 }),
-    exhaust: new THREE.MeshStandardMaterial({ color: 0x6b5a4a, metalness: 0.9, roughness: 0.45, emissive: 0x000000 }),
+    exhaust: new THREE.MeshStandardMaterial({ color: 0x555049, metalness: 0.9, roughness: 0.45, emissive: 0x000000 }),
     cabin: new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.9, metalness: 0.05 }),
     navRed: new THREE.MeshBasicMaterial({ color: 0xff2b2b }),
     navGreen: new THREE.MeshBasicMaterial({ color: 0x2bff6a }),

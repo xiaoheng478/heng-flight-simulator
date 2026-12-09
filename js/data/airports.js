@@ -42,6 +42,78 @@ export const AIRPORTS = [
       { id: '25R', headingDeg: 251, lengthM: 3382, widthM: 61, surface: '混凝土', startOffsetM: 70 },
     ],
   },
+  {
+    id: 'zbaa',
+    name: '北京首都国际机场',
+    icao: 'ZBAA', iata: 'PEK',
+    lat: 40.0799, lon: 116.6031,
+    elevM: 35,
+    sceneKind: 'simplified',
+    terrain: 'inland',
+    runways: [
+      { id: '36R', headingDeg: 360, lengthM: 3800, widthM: 60, surface: '混凝土', startOffsetM: 70 },
+    ],
+  },
+  {
+    id: 'zspd',
+    name: '上海浦东国际机场',
+    icao: 'ZSPD', iata: 'PVG',
+    lat: 31.1443, lon: 121.8083,
+    elevM: 4,
+    sceneKind: 'simplified',
+    terrain: 'coastal',
+    runways: [
+      { id: '34L', headingDeg: 343, lengthM: 3400, widthM: 60, surface: '混凝土', startOffsetM: 70 },
+    ],
+  },
+  {
+    id: 'rjtt',
+    name: '东京羽田国际机场',
+    icao: 'RJTT', iata: 'HND',
+    lat: 35.5494, lon: 139.7798,
+    elevM: 6,
+    sceneKind: 'simplified',
+    terrain: 'coastal',
+    runways: [
+      { id: '34L', headingDeg: 337, lengthM: 3000, widthM: 60, surface: '沥青', startOffsetM: 70 },
+    ],
+  },
+  {
+    id: 'egll',
+    name: '伦敦希思罗机场',
+    icao: 'EGLL', iata: 'LHR',
+    lat: 51.4700, lon: -0.4543,
+    elevM: 25,
+    sceneKind: 'simplified',
+    terrain: 'inland',
+    runways: [
+      { id: '09L', headingDeg: 90, lengthM: 3902, widthM: 50, surface: '沥青', startOffsetM: 70 },
+    ],
+  },
+  {
+    id: 'kjfk',
+    name: '纽约肯尼迪国际机场',
+    icao: 'KJFK', iata: 'JFK',
+    lat: 40.6413, lon: -73.7781,
+    elevM: 4,
+    sceneKind: 'simplified',
+    terrain: 'coastal',
+    runways: [
+      { id: '04L', headingDeg: 44, lengthM: 3460, widthM: 46, surface: '沥青', startOffsetM: 70 },
+    ],
+  },
+  {
+    id: 'yssy',
+    name: '悉尼金斯福德·史密斯机场',
+    icao: 'YSSY', iata: 'SYD',
+    lat: -33.9399, lon: 151.1753,
+    elevM: 6,
+    sceneKind: 'simplified',
+    terrain: 'coastal',
+    runways: [
+      { id: '34L', headingDeg: 335, lengthM: 3962, widthM: 45, surface: '沥青', startOffsetM: 70 },
+    ],
+  },
 ];
 
 export function getAirport(id) {

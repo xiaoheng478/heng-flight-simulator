@@ -26,6 +26,7 @@ import { controlLaw, LAW_LABELS, slew, authority, alphaProtect, loadProtect, ban
 import { groundContact, impactLevel, groundPitchLimits } from './ground.js';
 import { gearMechanism, suspensionStep, wheelSpin, spinUp, compressionTarget } from './gear.js';
 import { terrainHeightAt } from './terrain.js';
+import { updateNav, cgFor } from './route.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -35,12 +36,18 @@ export function isaDensity(altMslM) {
   return 1.225 * Math.pow(1 - 2.2558e-5 * h, 4.256);
 }
 
-export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset, windDirDeg, assist = 1 }) {
+export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset, windDirDeg, assist = 1, plan = null, pax = null, cargoKg = null }) {
   const eng = createEngine(aircraft, fuelKg);
-  const payloadKg = Number.isFinite(aircraft.payloadKg) ? aircraft.payloadKg : (aircraft.id === 'c172' ? 170 : 15400);
+  // V4.0：载荷由航班设置决定（乘客 84 kg/人 + 货物），未提供时用机型典型载荷
+  const payloadKg = (pax !== null || cargoKg !== null)
+    ? Math.max(0, (pax || 0) * 84 + (cargoKg || 0))
+    : (Number.isFinite(aircraft.payloadKg) ? aircraft.payloadKg : (aircraft.id === 'c172' ? 170 : 15400));
+  const cgMac = plan ? plan.checks.cgMac
+    : (pax !== null || cargoKg !== null) ? cgFor(aircraft, pax || 0, cargoKg || 0)
+    : (aircraft.cgBaseMac || 25);
   return {
     ac: aircraft, ap: airport, rwy: runway, wx: weatherPreset, windDirDeg,
-    eng, payloadKg,
+    eng, payloadKg, plan, cgMac, nav: null, _wptIdx: 1,
     pos: { x: 0, y: 0, z: -70 },        // 出生点在跑道入口内 70 m，整机落在跑道面上；y = 离地高度 AGL（米）
     vel: { x: 0, y: 0, z: 0 },        // 对地速度
     pitch: 0, roll: 0, heading: runway.headingDeg,
@@ -74,7 +81,7 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
     // ---- V2.1 操纵链/包线/起落架机械状态（渲染、仪表、音效共用） ----
     elevPos: 0, ailerPos: 0, rudPos: 0,      // 舵面实际位置（经作动器速率限制）
     law: 'direct', protAlpha: false, protLoad: false, protBank: false,
-    susp: { comp: 0, vel: 0 }, gearComp: 0, wheelRadPerS: 0, wheelAngle: 0,
+    susp: { comp: 0.55, vel: 0 }, gearComp: 0.55, wheelRadPerS: 0, wheelAngle: 0,   // 出生即静压（V4.0：避免开局下沉一下）
     gearMech: null, contactPoint: null, buffet: 0,
   };
 }
@@ -141,6 +148,7 @@ export function stepFlight(st, ctl, dt) {
   const h = dt / sub;
   for (let i = 0; i < sub; i++) stepOnce(st, ctl, h);
   updateDerived(st);
+  if (st.plan) updateNav(st);
   // 阶段状态机依赖 derived（地速/升降率），算完再把结果回填到 derived
   updatePhase(st, dt, st.derived);
   st.derived.phase = st.phase;
@@ -170,6 +178,11 @@ function updateTerrain(st) {
   const wx = st.pos.x * Math.cos(th) + st.pos.z * Math.sin(th);
   const wz = st.pos.z * Math.cos(th) - st.pos.x * Math.sin(th);
   st.terrainH = terrainHeightAt(wx, wz);
+  // V4.0：目的地机场地面（标高差）——进入目的机场 7 km 范围后地面抬到该机场标高
+  if (st.plan && st.plan.destLocal) {
+    const dd = Math.hypot(st.pos.x - st.plan.destLocal.x, st.pos.z - st.plan.destLocal.z);
+    if (dd < 7000) st.terrainH = Math.max(st.terrainH, st.plan.destGroundRelM);
+  }
   st.agl = st.pos.y - st.terrainH;
 }
 
@@ -201,7 +214,10 @@ function stepOnce(st, ctl, dt) {
   } else st.gearPos = 1;
 
   // --- 风 / 相对气流 / 大气 ---
-  const wv = windToLocal(windVector(st.wx, st.windDirDeg, st.t), st.rwy.headingDeg);
+  // V4.0：风随高度变化（边界层）：地面风速为预设值，3000 m 以上增强约 50%
+  const wvRaw = windVector(st.wx, st.windDirDeg, st.t);
+  const wAltF = 1 + Math.min(Math.max(st.pos.y, 0), 3000) / 3000 * 0.5;
+  const wv = windToLocal({ x: wvRaw.x * wAltF, z: wvRaw.z * wAltF }, st.rwy.headingDeg);
   const va = { x: st.vel.x - wv.x, y: st.vel.y, z: st.vel.z - wv.z };
   const V = Math.hypot(va.x, va.y, va.z);
   const altMsl = st.ap.elevM + st.pos.y;
@@ -303,6 +319,9 @@ function stepOnce(st, ctl, dt) {
       thrust = ac.maxThrustN * eo.thrust01 * speedFactor * Math.pow(rho / 1.225, 0.9);
     }
   }
+  // V4.0 反推：喷气机型、地面、发动机运转时可用，反推力约为最大推力的 30%
+  st.reverse = !!(ctl.reverse && ac.engineKind === 'jet' && st.onGround && eo.running);
+  if (st.reverse) thrust = -ac.maxThrustN * 0.30 * Math.max(0.25, eo.out01);
 
   // --- 姿态动力学（V2.1：舵面作动器 → 速率限制 → 包线保护 → 气动响应） ---
   const qRefKt = Number.isFinite(ac.qRefKt) ? ac.qRefKt : (ac.id === 'c172' ? 30 : 75);
@@ -418,6 +437,11 @@ function stepOnce(st, ctl, dt) {
       point: contact.point, gearDown,
     };
     if (!gearDown) st.gearUpLanding = true;
+    // V4.0：到达判定——在目的地机场 6 km 内接地即完成航班
+    if (st.plan && !st.stats.arrived) {
+      const dd = Math.hypot(st.pos.x - st.plan.destLocal.x, st.pos.z - st.plan.destLocal.z);
+      if (dd < 6000) { st.stats.arrived = true; logEvent(st, `到达目的地 ${st.plan.destIcao}`); }
+    }
     if (imp.level === 'crash') { st.crashed = true; st.crashReason = imp.reason; logEvent(st, '坠毁：' + imp.reason); }
     else if (imp.level === 'hard') { st.damaged = true; logEvent(st, imp.reason); }
     else logEvent(st, imp.reason);
@@ -554,6 +578,10 @@ function updateDerived(st) {
     altFt: altMsl * 3.28084,
     altAglM: st.agl || 0,          // V3.0：真实离地高度（地形之上）
     terrainHM: st.terrainH || 0,   // V3.0：当前地形高度（相对机场标高面）
+    cgMac: st.cgMac || 25,         // V4.0：重心 %MAC
+    cgOut: !!st.ac.cgMacRange && (st.cgMac < st.ac.cgMacRange[0] || st.cgMac > st.ac.cgMacRange[1]),
+    nav: st.nav || null,           // V4.0：航路导航状态（航路点/剩余距离/ETA）
+    arrived: !!st.stats.arrived,
     vsMs: st.vel.y,
     vsFpm: st.vel.y * 196.85,
     heading: st.heading, pitch: st.pitch, roll: st.roll,

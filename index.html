@@ -39,7 +39,7 @@
       <div class="logo-mark big">✈</div>
       <h1>HENG FLIGHT SIMULATOR</h1>
       <p class="subtitle">珩の全球飞行模拟器</p>
-      <p class="version">版本 HFS V3.0 · build 2026-12-09 r14</p>
+      <p class="version">版本 HFS V4.0 · build 2026-12-09 r15</p>
     </header>
     <nav class="menu-grid">
       <button class="btn primary big-btn" id="btnQuick">▶ 快速开始</button>
@@ -59,8 +59,10 @@
     <div class="panel-body">
       <h3>飞机</h3><div id="selAircraft" class="card-row"></div>
       <div id="customSpec" class="spec-table"></div>
-      <h3>机场</h3><div id="selAirport" class="card-row"></div>
+      <h3>出发机场</h3><div id="selAirport" class="card-row"></div>
       <h3>跑道</h3><div id="selRunway" class="card-row"></div>
+      <h3>目的地（航班模式）</h3><div id="selDest" class="card-row"></div>
+      <h3>巡航高度</h3><div id="selCruise" class="card-row"></div>
       <h3>天气</h3><div id="selWeather" class="card-row"></div>
       <h3>时间</h3><div id="selTime" class="card-row"></div>
       <div class="slider-row">
@@ -71,6 +73,15 @@
         <label>初始燃油 <span id="fuelVal"></span></label>
         <input type="range" id="fuelFrac" min="15" max="100" value="60">
       </div>
+      <div class="slider-row">
+        <label>乘客 <span id="paxVal"></span></label>
+        <input type="range" id="paxRange" min="0" max="180" value="120">
+      </div>
+      <div class="slider-row">
+        <label>货物 <span id="cargoVal"></span></label>
+        <input type="range" id="cargoRange" min="0" max="8000" step="100" value="1500">
+      </div>
+      <div id="planSummary" class="spec-table"></div>
       <button class="btn primary big-btn" id="btnStartCustom">进入飞行 →</button>
     </div>
   </section>
@@ -158,6 +169,7 @@
       <div class="hud-box" id="hudLeft"></div>
       <div class="hud-box right" id="hudRight"></div>
     </div>
+    <div id="hudNav" class="hidden"></div>
     <pre id="debugPanel" class="hidden"></pre>
     <div id="warnBanner" class="hidden"></div>
     <div id="toast" class="hidden"></div>
@@ -180,6 +192,20 @@
         <button class="tbtn" id="btnBrake">刹车</button>
         <button class="tbtn" id="btnCam">视角</button>
         <button class="tbtn" id="btnPause">⏸</button>
+      </div>
+      <div id="apPanel">
+        <button class="tbtn apb" id="apMaster">AP</button>
+        <button class="tbtn apb" id="apHdg">HDG<br><span id="apHdgVal">---</span></button>
+        <button class="tbtn apb" id="apAlt">ALT<br><span id="apAltVal">---</span></button>
+        <button class="tbtn apb" id="apVs">VS<br><span id="apVsVal">0</span></button>
+        <button class="tbtn apb" id="apSpd">SPD<br><span id="apSpdVal">---</span></button>
+        <button class="tbtn apb" id="apLnav">LNAV</button>
+      </div>
+      <div id="extraBtns">
+        <button class="tbtn" id="btnRev">反推</button>
+        <button class="tbtn" id="btnRate">速率<br>1×</button>
+        <button class="tbtn" id="btnFail">发动机<br>故障</button>
+        <button class="tbtn" id="btnBird">鸟击<br>模拟</button>
       </div>
       <button class="btn primary hidden" id="btnFinish">结束飞行并结算</button>
     </div>

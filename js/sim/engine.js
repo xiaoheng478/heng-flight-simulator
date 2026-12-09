@@ -9,12 +9,13 @@ export function createEngine(aircraft, fuelKg) {
     fuelKg,
     fuelCapKg: aircraft.fuelCapKg,
     flameout: false,   // 燃油耗尽停车
+    failed: false,     // V4.0：故障模拟（发动机故障/鸟击损伤后置位，转速衰减到 0）
     lowFuelWarned: false,
   };
 }
 
 export function startEngine(eng) {
-  if (eng.fuelKg <= 0) return false;
+  if (eng.fuelKg <= 0 || eng.failed) return false;
   eng.on = true;
   eng.flameout = false;
   return true;
@@ -29,7 +30,7 @@ export function stepEngine(aircraft, eng, throttle, dt) {
   const isJet = aircraft.engineKind === 'jet';
   const idleFrac = isJet ? 0.22 : 0.24;               // 怠速输出比例
   const tau = isJet ? 3.0 : 0.8;                      // spool 时间常数（秒）
-  const running = eng.on && eng.fuelKg > 0;
+  const running = eng.on && eng.fuelKg > 0 && !eng.failed;
   if (eng.on && eng.fuelKg <= 0 && !eng.flameout) eng.flameout = true;
 
   const target = running ? 1 : 0;

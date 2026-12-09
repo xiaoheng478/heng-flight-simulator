@@ -179,6 +179,37 @@ export function drawND(ctx, W, H, d, st) {
   ctx.closePath(); ctx.fill();
   ctx.restore();
 
+  // V4.0：航路（航班计划）——把剩余航路点按航向向上投影到罗盘内（范围约 80 km）
+  if (st && st.plan && st.nav) {
+    const pxPerM = R / 80000;
+    const rel = (wx, wz) => {
+      const dx = wx - st.pos.x, dz = wz - st.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const brgLocal = Math.atan2(dx, -dz);
+      const relBrg = brgLocal - ((hdg - (st.rwy ? st.rwy.headingDeg : 0)) / R2D);
+      const rr2 = dist * pxPerM;
+      return { x: cx + Math.sin(relBrg) * rr2, y: cy - Math.cos(relBrg) * rr2 };
+    };
+    const wps = st.plan.waypoints;
+    ctx.strokeStyle = '#ff4fd8'; ctx.lineWidth = 2; ctx.beginPath();
+    let started = false;
+    for (let i = Math.max(1, st.nav.wptIdx - 0); i < wps.length; i++) {
+      const p = rel(wps[i].local.x, wps[i].local.z);
+      if (!started) { ctx.moveTo(cx, cy); ctx.lineTo(p.x, p.y); started = true; }
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    for (let i = st.nav.wptIdx; i < wps.length; i++) {
+      const p = rel(wps[i].local.x, wps[i].local.z);
+      if (p.x < -20 || p.x > W + 20 || p.y < -20 || p.y > H + 20) continue;
+      ctx.fillStyle = i === st.nav.wptIdx ? '#ffffff' : '#ff4fd8';
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.PI / 4);
+      ctx.fillRect(-4, -4, 8, 8); ctx.restore();
+      ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(wps[i].name, p.x + 7, p.y + 3);
+    }
+  }
+
   // 飞机符号（固定朝上）
   ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = 4;
   ctx.beginPath();
@@ -203,7 +234,8 @@ export function drawND(ctx, W, H, d, st) {
   ctx.fillText(`GS ${Math.round(d.gsKt || 0)} kt`, 12, 46);
   ctx.textAlign = 'right';
   ctx.fillText(`TRK ${String(Math.round(trk)).padStart(3, '0')}°`, W - 12, 26);
-  ctx.fillText(`WPT ${st && st.rwy ? st.rwy.id : '--'}`, W - 12, 46);
+  if (st && st.nav) ctx.fillText(`WPT ${st.nav.nextName} ${st.nav.distNextKm} km`, W - 12, 46);
+  else ctx.fillText(`WPT ${st && st.rwy ? st.rwy.id : '--'}`, W - 12, 46);
   // 刻度圈角度标记
   ctx.fillStyle = '#6ee0ff'; ctx.fillText(`${((d.driftDeg || 0)).toFixed(0)}°`, W - 12, H - 14);
   ctx.textAlign = 'left'; ctx.fillStyle = '#8fa5b4'; ctx.fillText('DRIFT', 12, H - 14);
@@ -256,4 +288,91 @@ export function drawECAM(ctx, W, H, d, st) {
   ctx.textAlign = 'center';
   ctx.font = '700 18px system-ui, sans-serif';
   ctx.fillText(warn.length ? '⚠ ' + warn.join('  ') : 'NO WARNING', W / 2, H - 12);
+}
+
+// ---------------- ECAM 下显示：系统页（V4.0） ----------------
+// 与上 ECAM（发动机/警告）分工：本页显示燃油分配、液压/电源（由发动机运转状态
+// 驱动的模拟量）、舵面位置、舱门与座舱高度。避免两块屏显示同一页（V3.0 验收缺陷）。
+export function drawECAM2(ctx, W, H, d, st) {
+  ctx.fillStyle = '#05090d'; ctx.fillRect(0, 0, W, H);
+  ctx.font = '600 16px system-ui, sans-serif';
+  const row = (label, value, y, color = '#e8f0f6') => {
+    ctx.textAlign = 'left'; ctx.fillStyle = '#8fa5b4'; ctx.fillText(label, 10, y);
+    ctx.textAlign = 'right'; ctx.fillStyle = color; ctx.fillText(value, W - 12, y);
+  };
+  ctx.fillStyle = '#6ee0ff'; ctx.textAlign = 'left'; ctx.fillText('SYSTEM', 10, 24);
+  ctx.strokeStyle = '#22303a'; ctx.beginPath(); ctx.moveTo(10, 32); ctx.lineTo(W - 10, 32); ctx.stroke();
+  const running = d.engineRunning ? 1 : 0;
+  row('HYD G/Y/B', running ? '3000 PSI' : '0 PSI', 58, running ? '#3ef08a' : '#f2c94c');
+  row('ELEC', running ? '115V 400Hz' : 'BAT 24V', 82, running ? '#e8f0f6' : '#f2c94c');
+  row('APU', 'OFF', 106, '#8fa5b4');
+  ctx.strokeStyle = '#22303a'; ctx.beginPath(); ctx.moveTo(10, 120); ctx.lineTo(W - 10, 120); ctx.stroke();
+  ctx.fillStyle = '#6ee0ff'; ctx.fillText('FUEL DIST', 10, 144);
+  const fob = d.fuelKg || 0;
+  row('L TANK', `${Math.round(fob * 0.38)} kg`, 170);
+  row('C TANK', `${Math.round(fob * 0.24)} kg`, 194);
+  row('R TANK', `${Math.round(fob * 0.38)} kg`, 218);
+  ctx.strokeStyle = '#22303a'; ctx.beginPath(); ctx.moveTo(10, 232); ctx.lineTo(W - 10, 232); ctx.stroke();
+  ctx.fillStyle = '#6ee0ff'; ctx.fillText('CONTROLS', 10, 256);
+  row('ELEV', `${Math.round((d.elevPos || 0) * 100)} %`, 282);
+  row('AIL', `${Math.round((d.ailerPos || 0) * 100)} %`, 306);
+  row('RUD', `${Math.round((d.rudPos || 0) * 100)} %`, 330);
+  row('CAB ALT', `${Math.round((d.altFt || 0) * 0.82)} FT`, 354);
+  ctx.fillStyle = '#3ef08a'; ctx.textAlign = 'center'; ctx.font = '700 15px system-ui, sans-serif';
+  ctx.fillText('DOORS CLOSED', W / 2, H - 12);
+}
+
+// ---------------- 备用仪表（V4.0）：姿态球 + 高度/速度数字 ----------------
+export function drawStandby(ctx, W, H, d) {
+  ctx.fillStyle = '#0a0e13'; ctx.fillRect(0, 0, W, H);
+  const cx = W / 2, cy = H * 0.42, R = Math.min(W, H) * 0.30;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.283); ctx.clip();
+  ctx.translate(cx, cy); ctx.rotate(-(d.roll || 0) / R2D);
+  const pitchPx = (d.pitch || 0) * R / 12;
+  ctx.fillStyle = '#2f7fc4'; ctx.fillRect(-R * 1.5, -R * 1.5 + pitchPx, R * 3, R * 1.5);
+  ctx.fillStyle = '#8a5a2b'; ctx.fillRect(-R * 1.5, pitchPx, R * 3, R * 1.5);
+  ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(-R * 1.5, pitchPx); ctx.lineTo(R * 1.5, pitchPx); ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(cx - R * 0.55, cy); ctx.lineTo(cx - R * 0.15, cy); ctx.lineTo(cx, cy + 5); ctx.lineTo(cx + R * 0.15, cy); ctx.lineTo(cx + R * 0.55, cy); ctx.stroke();
+  ctx.fillStyle = '#e8f0f6'; ctx.font = '700 17px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(`${Math.round(d.iasKt || 0)} KT`, cx, H - 26);
+  ctx.fillText(`${Math.round(d.altFt || 0)} FT`, cx, H - 6);
+}
+
+// ---------------- C172 模拟仪表组（V4.0）：六联圆表 ----------------
+export function drawGauges(ctx, W, H, d, st) {
+  ctx.fillStyle = '#101216'; ctx.fillRect(0, 0, W, H);
+  const gauge = (cx, cy, R, label, drawNeedle) => {
+    ctx.fillStyle = '#05070a'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = '#5a636d'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = '#9fb2c1'; ctx.font = `600 ${Math.round(R * 0.22)}px system-ui, sans-serif`; ctx.textAlign = 'center';
+    ctx.fillText(label, cx, cy + R * 0.62);
+    drawNeedle(cx, cy, R);
+  };
+  const needle = (cx, cy, R, frac, color = '#f5f7fa') => {
+    const a = (-210 + frac * 300) / R2D;
+    ctx.strokeStyle = color; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R * 0.78, cy + Math.sin(a) * R * 0.78); ctx.stroke();
+  };
+  const cols = 6, R = Math.min(W / cols, H) * 0.40, cy = H * 0.46;
+  const cxOf = i => (i + 0.5) * (W / cols);
+  gauge(cxOf(0), cy, R, 'IAS', (x, y, r) => needle(x, y, r, Math.min(1, (d.iasKt || 0) / 180)));
+  gauge(cxOf(1), cy, R, 'ATT', (x, y, r) => {
+    ctx.save(); ctx.beginPath(); ctx.arc(x, y, r * 0.8, 0, 6.283); ctx.clip();
+    ctx.translate(x, y); ctx.rotate(-(d.roll || 0) / R2D);
+    const pp = (d.pitch || 0) * r / 15;
+    ctx.fillStyle = '#2f7fc4'; ctx.fillRect(-r, -r + pp, r * 2, r);
+    ctx.fillStyle = '#8a5a2b'; ctx.fillRect(-r, pp, r * 2, r);
+    ctx.restore();
+    ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x - r * 0.5, y); ctx.lineTo(x + r * 0.5, y); ctx.stroke();
+  });
+  gauge(cxOf(2), cy, R, 'ALT', (x, y, r) => needle(x, y, r, ((d.altFt || 0) % 1000) / 1000));
+  gauge(cxOf(3), cy, R, 'TC', (x, y, r) => needle(x, y, r, 0.5 + Math.max(-0.5, Math.min(0.5, (d.roll || 0) / 60)), '#f2c94c'));
+  gauge(cxOf(4), cy, R, 'HDG', (x, y, r) => needle(x, y, r, ((d.heading || 0) % 360) / 360 * (300 / 360) + 0 / 1, '#6ee0ff'));
+  gauge(cxOf(5), cy, R, 'VSI', (x, y, r) => needle(x, y, r, 0.5 + Math.max(-0.5, Math.min(0.5, (d.vsFpm || 0) / 4000)), '#3ef08a'));
+  ctx.fillStyle = '#e8f0f6'; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(`RPM ${Math.round(d.rpm || 0)}   FUEL ${Math.round((d.fuelFrac || 0) * 100)}%   ${st && st.ap ? st.ap.icao : ''}`, W / 2, H - 8);
 }
