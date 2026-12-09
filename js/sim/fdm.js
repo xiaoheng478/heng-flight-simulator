@@ -21,6 +21,10 @@ import { createEngine, stepEngine, fuelState } from './engine.js';
 import { windVector } from './weather.js';
 import { updatePhase, PHASE_LABELS } from './phase.js';
 import { clMaxAt, stallSpeedKt, vrKtAtWeight } from './perf.js';
+import { controlLaw, LAW_LABELS, slew, authority, alphaProtect, loadProtect, bankProtect,
+  stallResponse, pitchRateLimit } from './envelope.js';
+import { groundContact, impactLevel, groundPitchLimits } from './ground.js';
+import { gearMechanism, suspensionStep, wheelSpin, spinUp, compressionTarget } from './gear.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -65,6 +69,11 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
     _stallLatch: false, _eo: null, _alpha: 0, _V: 0, _stalled: false,
     _nz: 1, _alphaCrit: 15, _excessLatch: false,
     phase: 'parked', phaseTime: 0, _tdHold: 0, _flapOverLatch: false,
+    // ---- V2.1 操纵链/包线/起落架机械状态（渲染、仪表、音效共用） ----
+    elevPos: 0, ailerPos: 0, rudPos: 0,      // 舵面实际位置（经作动器速率限制）
+    law: 'direct', protAlpha: false, protLoad: false, protBank: false,
+    susp: { comp: 0, vel: 0 }, gearComp: 0, wheelRadPerS: 0, wheelAngle: 0,
+    gearMech: null, contactPoint: null, buffet: 0,
   };
 }
 
@@ -202,13 +211,12 @@ function stepOnce(st, ctl, dt) {
   // 升力曲线在临界前 3° 开始饱和（真实机翼升力斜率衰减），避免"高迎角悬停"假平衡
   const alphaCl = alpha <= alphaCrit - 3 ? alpha : (alphaCrit - 3) + (alpha - (alphaCrit - 3)) * 0.35;
   let cl = 0.25 + clAlpha * alphaCl * D2R + flapFrac * (ac.clMaxFlaps - ac.clMax) * 0.9;
-  let stalled = false;
-  if (alpha > alphaCrit) {
-    stalled = true;
-    cl *= Math.max(0.5, 1 - (alpha - alphaCrit) * 0.045);
-    cl = Math.max(cl, 0.35);
-  }
+  // 失速：升力衰减 + 抖振 + 翼尖下沉，由 envelope.stallResponse 统一给出
+  const stallResp = stallResponse(alpha, alphaCrit, st.roll);
+  let stalled = stallResp.stalled;
+  if (stalled) cl *= stallResp.liftScale;
   if (alpha < -12) cl = Math.max(cl, -0.9);
+  st._stallNow = stallResp;
   let cd = ac.cd0 + (cl * cl) / (Math.PI * AR * ac.oswald)
     + flapFrac * 0.045
     + (!ac.gearFixed ? 0.021 * st.gearPos : 0);
@@ -276,24 +284,48 @@ function stepOnce(st, ctl, dt) {
     }
   }
 
-  // --- 姿态动力学 ---
-  // 操纵效率与角速度上限按机型数据取值（C172 轻巧、客机沉重），不再按机型名写死
+  // --- 姿态动力学（V2.1：舵面作动器 → 速率限制 → 包线保护 → 气动响应） ---
   const qRefKt = Number.isFinite(ac.qRefKt) ? ac.qRefKt : (ac.id === 'c172' ? 30 : 75);
   const qRef = 0.5 * 1.225 * Math.pow(qRefKt * KT, 2);
   const eff = clamp(q / qRef, 0, 1.15);
   const maxPitchRate = Number.isFinite(ac.pitchRateMax) ? ac.pitchRateMax : 13;
   const maxRollRate = Number.isFinite(ac.rollRateMax) ? ac.rollRateMax : 38;
+
+  // 控制法则：电传机型在损坏/超限/失速时降级，机械传动机型恒为直接法则
+  const law = controlLaw(ac, { damaged: st.damaged, excessLoad: !!st.stats.excessLoad, stall: !!st._stalled });
+  st.law = law;
+  const protOn = law === 'normal';
+
+  // 舵面作动：按住不放只按作动器速率偏转，松手回中立，输入量不会累积
+  st.elevPos = slew(st.elevPos || 0, ctl.elevator, dt, Number.isFinite(ac.elevRatePctPerS) ? ac.elevRatePctPerS : 3.2);
+  st.ailerPos = slew(st.ailerPos || 0, ctl.aileron, dt, Number.isFinite(ac.ailRatePctPerS) ? ac.ailRatePctPerS : 4.4);
+  st.rudPos = slew(st.rudPos || 0, ctl.rudder, dt, Number.isFinite(ac.rudRatePctPerS) ? ac.rudRatePctPerS : 3.4);
+
+  // 包线保护：只压制会越界的输入，不接管飞机（直接法则下完全不介入）
+  let elevEff = st.elevPos;
+  st.protAlpha = false; st.protLoad = false; st.protBank = false;
+  const alphaProtDeg = alphaCrit - 2.5;
+  if (protOn) {
+    const ap = alphaProtect(elevEff, alpha, alphaProtDeg, alphaCrit + 1, true);
+    elevEff = ap.cmd; if (ap.limited) st.protAlpha = true;
+    const lp = loadProtect(elevEff, nz, loadLimit, true, 0.92);
+    elevEff = lp.cmd; if (lp.limited) st.protLoad = true;
+  }
+  const authNow = authority(V / KT, qRefKt, 0.16, 1.25);
+  const rateCap = pitchRateLimit(V / KT, maxPitchRate, qRefKt);
   const alphaTrim = 3 + flapFrac * 1.5 - ctl.throttle * 1.2;
   let pitchAcc;
   if (st.onGround) {
-    pitchAcc = ctl.elevator * maxPitchRate * eff - st.pitchRate * 3.0;
+    pitchAcc = elevEff * maxPitchRate * authNow - st.pitchRate * 3.0;
   } else {
-    pitchAcc = ctl.elevator * maxPitchRate * (0.35 + 0.65 * eff)
-      - (alpha - alphaTrim) * 0.55 * eff
-      - st.pitchRate * 2.2;
-    if (stalled) pitchAcc -= 13;
+    // 升降舵效能随空速变化；松杆后由迎角回中力矩（气动稳定性）自然收敛
+    pitchAcc = elevEff * maxPitchRate * (0.45 + 0.55 * authNow)
+      - (alpha - alphaTrim) * 0.62 * Math.min(1.1, authNow)
+      - st.pitchRate * 2.3;
+    if (stalled) pitchAcc -= 11 * Math.min(1, (alpha - alphaCrit) / 6 + 0.4);
+    if (stallResp.buffet > 0) pitchAcc += Math.sin(st.t * 42) * stallResp.buffet * 3.2;   // 失速抖振
   }
-  st.pitchRate = clamp(st.pitchRate + pitchAcc * dt, -40, 40);
+  st.pitchRate = clamp(st.pitchRate + pitchAcc * dt, -rateCap, rateCap);
 
   // --- 滚转稳定性（上反角效应 + 辅助） ---
   // 真实飞机的机翼上反角会提供恢复力矩：松开压杆后坡度自然衰减到 0，
@@ -301,12 +333,29 @@ function stepOnce(st, ctl, dt) {
   // 系数取“满舵仍能压到 30° 以上坡度”的量级：过大反而压不出坡度、转弯迟钝
   const dihedral = 0.8 + st.assist * 0.45;              // 1/deg：坡度恢复力矩（上反角效应）
   const rollDamp = 2.9 + st.assist * 0.35;               // 1/s：滚转阻尼
-  let rollAcc = ctl.aileron * maxRollRate * (0.2 + 0.8 * eff) - st.rollRate * rollDamp
+  let ailEff = st.ailerPos;
+  if (protOn && !st.onGround) {
+    const bp = bankProtect(ailEff, st.roll, 67, true);
+    ailEff = bp.cmd; if (bp.limited) st.protBank = true;
+  }
+  let rollAcc = ailEff * maxRollRate * (0.2 + 0.8 * eff) - st.rollRate * rollDamp
     - st.roll * (st.onGround ? 4 : dihedral * Math.min(1, eff));
+  // 失速翼尖下沉：气流分离不对称产生的滚转偏置（降低迎角后自然消失）
+  if (!st.onGround && stallResp.buffet > 0) {
+    rollAcc += stallResp.rollBias * Math.sin(st.t * 27 + 1.3) * 0.6;
+  }
   // 强辅助额外抵消小坡度（等效自动配平），关闭辅助则完全靠气动
   if (!st.onGround && st.assist >= 2 && Math.abs(ctl.aileron) < 0.02) rollAcc -= st.roll * 1.2;
   st.rollRate = clamp(st.rollRate + rollAcc * dt, -90, 90);
-  st.pitch = clamp(st.pitch + st.pitchRate * dt, -32, 32);
+  {
+    // V2.1：俯仰姿态不用"固定上限"糊，而是电传包线（正常法则 30/-15）+ 地面几何约束
+    const gLim = groundPitchLimits(ac, st.gearPos);
+    const pMin = st.onGround ? Math.max(protOn ? -15 : -45, gLim.min) : (protOn ? -15 : -45);
+    const pMax = st.onGround ? Math.min(protOn ? 30 : 60, gLim.max) : (protOn ? 30 : 60);
+    st.pitch = clamp(st.pitch + st.pitchRate * dt, pMin, pMax);
+    if (st.pitch <= pMin + 1e-6 && st.pitchRate < 0) st.pitchRate = 0;
+    if (st.pitch >= pMax - 1e-6 && st.pitchRate > 0) st.pitchRate = 0;
+  }
   st.roll = clamp(st.roll + st.rollRate * dt, -82, 82);
   if (st.onGround) st.roll *= Math.max(0, 1 - 8 * dt);
   st.disturb.roll = ctl.aileron === 0 ? st.roll : 0;     // 无输入时残留坡度即“非操纵因素”
@@ -314,7 +363,7 @@ function stepOnce(st, ctl, dt) {
     const turnRate = (G * Math.tan(clamp(st.roll, -75, 75) * D2R)) / Math.max(V, 12) * R2D;
     // 偏航速率状态：方向舵产生偏航加速度，松舵后由偏航阻尼衰减（不再一次性写死航向）
     // 偏航：方向舵产生偏航角加速度（满舵约 1.5°/s 稳定偏航率），松舵后由偏航阻尼收敛
-    const yawAcc = ctl.rudder * 4.0 * eff - st.yawRate * 2.6;
+    const yawAcc = st.rudPos * 4.0 * eff - st.yawRate * 2.6;
     st.yawRate = clamp(st.yawRate + yawAcc * dt, -40, 40);
     st.heading = (st.heading + (turnRate + st.yawRate) * dt + 360) % 360;
     st.disturb.yaw = Math.abs(ctl.rudder) < 0.02 ? st.yawRate : 0;
@@ -331,41 +380,55 @@ function stepOnce(st, ctl, dt) {
   st.pos.y += st.vel.y * dt;
   st.pos.z += st.vel.z * dt;
 
-  // --- 接地判定（非主动爬升离开地面即判接地；离地瞬间 vel.y=0.8 的保护阈值） ---
-  if (!st.onGround && st.pos.y <= 0 && st.vel.y < 0.3) {
-    st.pos.y = 0;
-    const sink = -st.vel.y;
+  // --- 机体几何接触（V2.1）：由最低接触点决定接地，机头/机翼/机身不能穿地 ---
+  const contact = groundContact(ac, {
+    posY: st.pos.y, pitchDeg: st.pitch, rollDeg: st.roll, gearPos: st.gearPos,
+  });
+  st.contactPoint = contact.point || null;
+  if (!st.onGround && contact.touching) {
+    st.pos.y += contact.depth;                       // 把最低接触点放回地面
+    const sink = Math.max(0, -st.vel.y);
     const gsKt = Math.hypot(st.vel.x, st.vel.z) / KT;
-    const latDev = st.pos.x;          // 局部系：x 即横向偏差
-    const alongM = -st.pos.z;         // 局部系：-z 为沿跑道距离
+    const gearDown = st.gearPos > 0.85;
+    const imp = impactLevel(sink, gsKt, contact.isWheel && gearDown, st.roll);
     st.stats.touchdown = {
-      sinkMs: sink, speedKt: gsKt, latDevM: latDev, distFromThresholdM: alongM,
+      sinkMs: sink, speedKt: gsKt, latDevM: st.pos.x, distFromThresholdM: -st.pos.z,
       atTime: st.stats.totalTime, nz: Math.abs(st._nz || 1),
+      point: contact.point, gearDown,
     };
-    const gearDown = st.gearPos > 0.9;
-    if (!gearDown) {
-      st.gearUpLanding = true;
-      logEvent(st, '无起落架接地（机腹着陆）');
-      if (sink > 4 || gsKt > 95) { st.crashed = true; st.crashReason = '无起落架高速接地坠毁'; }
-      else st.damaged = true;
-    } else if (sink > 6.5) {
-      st.crashed = true; st.crashReason = `接地垂直速度过大（${sink.toFixed(1)} m/s）`;
-      logEvent(st, '坠毁：接地过重');
-    } else if (sink > 3.2) {
-      st.damaged = true;
-      logEvent(st, `重着陆（下降率 ${sink.toFixed(1)} m/s）`);
-    } else {
-      logEvent(st, '接地');
-    }
-    if (Math.abs(st.roll) > 35 && !st.crashed) {
-      st.crashed = true; st.crashReason = '接地时坡度过大，翼尖触地';
-    }
+    if (!gearDown) st.gearUpLanding = true;
+    if (imp.level === 'crash') { st.crashed = true; st.crashReason = imp.reason; logEvent(st, '坠毁：' + imp.reason); }
+    else if (imp.level === 'hard') { st.damaged = true; logEvent(st, imp.reason); }
+    else logEvent(st, imp.reason);
     st.onGround = true;
     st.vel.y = 0;
     st._tdHold = 2.0;      // 接地后保留 2 秒「接地」阶段
     st.phase = 'touchdown';
+    st.susp = { comp: 1.0, vel: 1.4 };               // 落地瞬间悬架压到底再回弹
+    st.stats.touchdownAt = st.stats.totalTime;
+  } else if (st.onGround && contact.touching) {
+    st.pos.y += contact.depth;                       // 地面支撑：保持最低点贴地
+    // 地面滑跑时机体非轮胎部位触地（擦尾/擦翼尖/擦发动机）算损伤
+    if (!contact.isWheel && !st._scrapeLogged) {
+      st._scrapeLogged = true; st.damaged = true;
+      logEvent(st, `${contact.point} 触地擦伤`);
+    }
   }
-  if (st.pos.y < 0) st.pos.y = 0;
+  if (st.pos.y < -6) st.pos.y = -6;
+
+  // --- 起落架机械 / 悬架 / 轮胎滚动（渲染、仪表、音效同源） ---
+  const mech = gearMechanism(st.gearPos, 'main');
+  st.gearMech = mech;
+  st.gearMechNose = gearMechanism(st.gearPos, 'nose');   // 前起落架舱门口更窄，时序单独一套
+  const normalForce = st.onGround ? Math.max(0, W - lift) : 0;
+  const compTarget = st.onGround ? compressionTarget(normalForce, W) : 0;
+  st.susp = suspensionStep(st.susp || { comp: 0, vel: 0 }, compTarget, dt);
+  st.gearComp = st.susp.comp;
+  const wTarget = st.onGround
+    ? wheelSpin(Math.hypot(st.vel.x, st.vel.z), ac.gearRadiusM || 0.5).radPerS : 0;
+  st.wheelRadPerS = spinUp(st.wheelRadPerS || 0, wTarget, dt, st.onGround ? 40 : 2);
+  st.wheelAngle = (st.wheelAngle || 0) + st.wheelRadPerS * dt;
+  st.buffet = stallResp.buffet;
 
   // --- 统计 ---
   const gs = Math.hypot(st.vel.x, st.vel.z);
@@ -487,6 +550,7 @@ function updateDerived(st) {
     engineRunning: st._eo ? st._eo.running : false,
     fuelKg: st.eng.fuelKg, fuelFrac: fs.frac, fuelLow: fs.low, fuelEmpty: fs.empty,
     gearPos: st.gearPos, flapDeg: st.flapPos,
+    gearMech: st.gearMech, gearMechNose: st.gearMechNose || st.gearMech,
     massKg: massKg(st),
     // 航迹角（对地，含风）：与航向不同即说明被侧风带走，而不是操纵残留
     trackDeg: (Math.hypot(st.vel.x, st.vel.z) < 0.3
@@ -513,6 +577,18 @@ function updateDerived(st) {
     takeoffRollDistanceM: st.stats.takeoffRollDistanceM || 0,
     landingRollDistanceM: st.stats.landingRollDistanceM || 0,
     maxClimbFpm: st.stats.maxClimbFpm || 0,
+    // ---- V2.1：操纵链 / 包线 / 起落架机械 ----
+    law: st.law || 'direct',
+    lawLabel: LAW_LABELS[st.law || 'direct'],
+    protAlpha: !!st.protAlpha, protLoad: !!st.protLoad, protBank: !!st.protBank,
+    buffet: st.buffet || 0,
+    elevPos: st.elevPos || 0, ailerPos: st.ailerPos || 0, rudPos: st.rudPos || 0,
+    gearDoor: st.gearMech ? st.gearMech.door : 0,
+    gearStrut: st.gearMech ? st.gearMech.strut : 1,
+    gearLocked: st.gearMech ? st.gearMech.locked : 'down',
+    gearComp: st.gearComp || 0,
+    wheelAngle: st.wheelAngle || 0,
+    contactPoint: st.contactPoint || null,
     phase: st.phase || 'parked',
     phaseLabel: PHASE_LABELS[st.phase || 'parked'],
     phaseTime: st.phaseTime || 0,

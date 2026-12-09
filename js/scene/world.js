@@ -74,7 +74,10 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   }[timeId] || {};
   scene.background = new THREE.Color(skyConf.sky);
   const visM = weather.visKm * 1000;
-  scene.fog = new THREE.Fog(skyConf.fog, visM * 0.35, Math.min(visM, qp.far));
+  // 远平面必须 ≥ 能见度，否则地面会在半路被裁掉、露出一条"天空缝"，看起来像地面突然消失。
+  // 有了 logarithmicDepthBuffer（main.js），远平面拉大也不会导致 z-fighting。
+  const farPlane = Math.min(46000, Math.max(qp.far, visM * 1.2));
+  scene.fog = new THREE.Fog(skyConf.fog, visM * 0.22, Math.min(visM, farPlane));
   const sun = new THREE.DirectionalLight(skyConf.sun, skyConf.sunI);
   sun.position.set(...skyConf.sunPos);
   sun.castShadow = !!qp.shadows;
@@ -85,27 +88,32 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     sun.shadow.bias = -0.0005;
   }
   scene.add(sun);
-  scene.add(new THREE.HemisphereLight(skyConf.sky, 0x3a4a35, skyConf.hemi));
   scene.add(new THREE.AmbientLight(0xffffff, skyConf.amb * 0.4));
 
   // ---------- 地面与海面（机场组坐标系：海岸机场 +X 侧 700 米外为海） ----------
   const gtex = groundTexture(airport.terrain);
   gtex.wrapS = gtex.wrapT = THREE.RepeatWrapping;
   gtex.repeat.set(24, 24);
-  const landMat = new THREE.MeshStandardMaterial({ map: gtex, roughness: 1 });
+  // 地面用 Lambert（顶点光照，零 PBR 开销）：地面是全屏面积最大的物体，
+  // 用 Standard 材质在移动 GPU 上会白白吃掉大量片元着色时间，视觉差别却几乎看不出。
+  const landMat = new THREE.MeshLambertMaterial({
+    map: gtex,
+    // 地面在跑道下方 0.1 m，远距离容易出现 z-fighting（"跑道/地面闪烁"），用 polygonOffset 压后
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  });
   let sea = null;
   if (airport.terrain !== 'inland') {
-    const land = new THREE.Mesh(new THREE.PlaneGeometry(21700, 42000), landMat);
+    const land = new THREE.Mesh(new THREE.PlaneGeometry(60000, 90000), landMat);
     land.rotation.x = -Math.PI / 2;
-    land.position.set(-10150, -0.08, -2000);
+    land.position.set(-20000, -0.08, -45000);
     land.receiveShadow = true;
     group.add(land);
     sea = new THREE.Mesh(
-      new THREE.PlaneGeometry(30000, 42000),
-      new THREE.MeshStandardMaterial({ color: 0x1d4e6b, roughness: 0.35, metalness: 0.1 })
+      new THREE.PlaneGeometry(70000, 90000),
+      new THREE.MeshLambertMaterial({ color: 0x1d4e6b })
     );
     sea.rotation.x = -Math.PI / 2;
-    sea.position.set(700 + 15000, -0.5, -2000);
+    sea.position.set(700 + 35000, -0.5, -45000);
     group.add(sea);
   } else {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(42000, 42000), landMat);
@@ -207,7 +215,7 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     city.setMatrixAt(i, dummy.matrix);
   }
   scene.add(city);
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x51663f, roughness: 1 });
+  const hillMat = new THREE.MeshLambertMaterial({ color: 0x51663f });
   for (let i = 0; i < 7; i++) {
     const hill = new THREE.Mesh(new THREE.ConeGeometry(1400 + Math.random() * 1600, 260 + Math.random() * 420, 7), hillMat);
     const ang = -0.6 + i * 0.35;
@@ -224,15 +232,26 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
       grad.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
     });
-    const cmat = new THREE.SpriteMaterial({ map: ctex, transparent: true, opacity: weather.id === 'overcast' || weather.id === 'rain' ? 0.95 : 0.7, depthWrite: false });
-    const n = Math.round((weather.id === 'cloudy' ? 60 : 130) * qp.groundDetail);
+    const cmat = new THREE.MeshBasicMaterial({
+      map: ctex, transparent: true, depthWrite: false,
+      opacity: weather.id === 'overcast' || weather.id === 'rain' ? 0.9 : 0.62,
+    });
+    // 整层云合成 1 个 InstancedMesh：原来 130 个 Sprite = 130 次 draw call，是旋转视角掉帧的大头
+    const n = weather.id === 'cloudy' ? 70 : 150;
+    const cloudGeo = new THREE.PlaneGeometry(1, 0.36);
+    const cmesh = new THREE.InstancedMesh(cloudGeo, cmat, n);
+    const dummy = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3();
+    q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));       // 平铺成云层，从下方看更像层云
     for (let i = 0; i < n; i++) {
-      const sp = new THREE.Sprite(cmat);
-      const s = 500 + Math.random() * 1100;
-      sp.scale.set(s, s * 0.36, 1);
-      sp.position.set((Math.random() - 0.5) * 16000, 750 + Math.random() * 500, (Math.random() - 0.5) * 16000 - 2000);
-      clouds.add(sp);
+      const s = 700 + Math.random() * 1400;
+      sc3.set(s, s, 1);
+      p3.set((Math.random() - 0.5) * 18000, 780 + Math.random() * 420, (Math.random() - 0.5) * 18000 - 2000);
+      dummy.compose(p3, q, sc3);
+      cmesh.setMatrixAt(i, dummy.matrix);
     }
+    cmesh.instanceMatrix.needsUpdate = true;
+    cmesh.frustumCulled = false;
+    clouds.add(cmesh);
   }
   scene.add(clouds);
 
@@ -256,22 +275,21 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   scene.add(sun.target);
 
   return {
-    scene, sun,
+    scene, sun, farPlane, visM,
     // 飞行中实时切换画质：阴影开关 + 雾距离 + 云密度
     setQuality(q) {
       if (!q) return;
       sun.castShadow = !!q.shadows;
-      if (scene.fog) scene.fog.far = Math.min(visM, q.far);
-      clouds.children.forEach((c, i) => {
-        c.visible = q.groundDetail >= 1 || i % 2 === 0;
-      });
+      if (scene.fog) scene.fog.far = Math.min(visM, Math.max(q.far, visM * 1.2));
+      const cm = clouds.children[0];
+      if (cm && cm.isInstancedMesh) cm.count = Math.round(cm.instanceMatrix.count * (q.groundDetail >= 1 ? 1 : 0.55));
     },
     update(dt, focusPos) {
       if (sun.castShadow && focusPos) {
         sun.position.set(focusPos.x + skyConf.sunPos[0] * 0.12, skyConf.sunPos[1] * 0.12, focusPos.z + skyConf.sunPos[2] * 0.12);
         sun.target.position.copy(focusPos);
       }
-      clouds.children.forEach((c, i) => { c.position.x += dt * (2 + (i % 5)); if (c.position.x > 9000) c.position.x = -9000; });
+      // 云层为静态 InstancedMesh（移动端不为几十个对象每帧改矩阵）
       if (rain && focusPos) {
         rain.position.set(focusPos.x, 0, focusPos.z);
         const arr = rainPos;

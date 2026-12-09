@@ -7,4 +7,5 @@ node scripts/check-assets.mjs
 node tests/fdm.test.mjs
 node tests/straight.test.mjs
 node tests/phase.test.mjs
+node tests/physics.test.mjs
 echo "全部检查通过"

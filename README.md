@@ -20,7 +20,33 @@
 - V2.0 起：竖屏旋转引导 + 全屏横屏、输入系统按 pointerId 隔离并支持失焦/切后台/旋转自动清零、
   飞行辅助三级、调试数据面板（F3）、带版本的设置存档（V1 存档自动迁移）
 
-## V2.0 进度（当前 build 2026-12-09 r12）
+## V2.1 进度（当前 build 2026-12-09 r13）
+
+**已完成**（代码已改并实测，数据见 `TEST_REPORT.md`）
+
+| 条目 | 状态 | 落在哪 |
+| --- | --- | --- |
+| 机头不再无限下压 / 飞行包线 | 完成：舵面作动速率、A320 正常·备用·直接三法则、迎角·载荷·坡度保护、失速抖振与机头下沉 | `js/sim/envelope.js` |
+| 真实起落架机械收放 | 完成：舱门分段开合、支柱旋转、轮胎入舱、悬架压缩回弹、轮胎按地速滚动、地面 WOW 锁 | `js/sim/gear.js` + `js/sim/ground.js` |
+| 3D 机体 | 完成：放样机身/机翼/尾翼、实例化舷窗与风扇叶片、三组起落架与舱门 | `js/scene/model.js`、`js/scene/geo.js` |
+| A320 第一人称驾驶舱 | 完成：三块风挡 + 立柱 + 遮光罩 + MIP 台体 + 4 块画布屏（PFD/ND/ECAM）+ 油门台/侧杆/座椅/顶板 | `js/scene/cockpit.js`、`js/ui/displays.js` |
+| 五档视角 | 完成：驾驶舱 / 追踪 / 侧面 / 尾部 / 自由，逐档 FOV 与阻尼 | `js/main.js` |
+| 地面突然消失 | 完成：远裁面跟能见度、雾远端同步、地面扩容 + polygonOffset、`logarithmicDepthBuffer` | `js/scene/world.js` |
+| 移动端性能分级 | 完成：云改单 InstancedMesh、风扇叶片实例化、Lambert 地面、自适应 DPR（<42 fps 降、>57 fps 回升） | `js/scene/world.js`、`js/main.js` |
+| 低帧率时间膨胀 | 完成：物理按真实帧间隔补步（≤30 步/帧），慢设备不再变慢动作 | `js/main.js` |
+| 真实授权音效 | 完成：8 个 CC0 素材 + 采样管理器 + 主音量 + 空间音频 + GPWS 触发 | `js/audio.js`、`assets/audio/`、`ASSETS_AUDIO_LICENSE.md` |
+
+**V2.1 新增文件**：`js/sim/envelope.js`、`js/sim/ground.js`、`js/sim/gear.js`、`js/scene/geo.js`、
+`js/ui/displays.js`、`js/scene/cockpit.js`、`tests/physics.test.mjs`、`assets/audio/*.mp3`（8 个）、
+`ASSETS_AUDIO_LICENSE.md`
+
+**音效授权**：全部 CC0（可商用、可修改、免署名），逐条记录来源与用途、以及如实标注的局限，见 `ASSETS_AUDIO_LICENSE.md`。
+
+> 说明：3D 机体是**程序化放样**生成（没有引入第三方 GLB 模型），外形按 A320-200 / B738-800 的三视图比例手工定尺寸；
+> A320 驾驶舱是**结构性近似**（面板布局、屏幕位置、操作杆件按真机布置，屏幕内容是 2D 画布按真实飞行数据绘制），
+> 不是厂商 CAD 级复刻。移动端真机（安卓 Chrome / 微信 WebView）的帧率与发热尚未实测。
+
+## V2.0 进度（build 2026-12-09 r12）
 
 **已完成**（均在 `v2.0` 分支，已合并 master 上线）
 

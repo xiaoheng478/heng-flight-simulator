@@ -43,6 +43,12 @@ export const AIRCRAFT = [
     pitchRateMax: 26,      // 最大俯仰角速度（deg/s）
     rollRateMax: 60,       // 最大滚转角速度（deg/s）
     loadLimit: 3.8,        // 结构过载限制（utility 类）
+    fbw: false,            // 机械传动：无电传包线保护
+    gearHeightM: 1.15,     // 轮线到机身参考线的高度（用于地面接触几何与模型对齐）
+    gearRadiusM: 0.26,     // 轮胎半径（轮胎滚动角速度）
+    elevRatePctPerS: 3.6,  // 升降舵作动速率（满行程/秒）
+    ailRatePctPerS: 5.2,
+    rudRatePctPerS: 4.0,
     gearFixed: true,       // 固定起落架
     flapSteps: [0, 10, 20, 30],
     prop: true,
@@ -88,6 +94,12 @@ export const AIRCRAFT = [
     pitchRateMax: 12,
     rollRateMax: 36,
     loadLimit: 2.5,
+    fbw: true,             // 电传飞控：正常/备用/直接法则 + 包线保护
+    gearHeightM: 3.4,
+    gearRadiusM: 0.55,
+    elevRatePctPerS: 2.6,  // 电传侧杆输入经作动器，速率比机械传动更平缓
+    ailRatePctPerS: 4.2,
+    rudRatePctPerS: 3.2,
     flapMode: 'conf',      // 空客襟翼为 CONF 1/2/3/FULL 档位，不是角度
     gearFixed: false,
     flapSteps: [0, 1, 2, 3, 4],
@@ -132,6 +144,12 @@ export const AIRCRAFT = [
     pitchRateMax: 13,
     rollRateMax: 38,
     loadLimit: 2.5,        // 运输类结构限制 +2.5/-1.0 g
+    fbw: false,            // 737 为机械传动 + 速度配平，无电传包线保护
+    gearHeightM: 3.6,
+    gearRadiusM: 0.55,
+    elevRatePctPerS: 2.8,
+    ailRatePctPerS: 4.4,
+    rudRatePctPerS: 3.4,
     flapMode: 'deg',
     gearFixed: false,
     flapSteps: [0, 1, 5, 15, 30, 40],

@@ -19,6 +19,7 @@ const DEFAULTS = {
   camDefault: 0,           // 默认视角 0 座舱 / 1 追踪 / 2 自由
   debug: false,            // 调试数据面板（正式版默认关闭）
   deadzone: 0.08,          // 摇杆死区
+  volume: 0.85,            // 主音量 0..1
 };
 
 function sanitize(obj) {
@@ -37,6 +38,7 @@ function sanitize(obj) {
   d.version = VERSION;
   d.sensitivity = Math.min(1.8, Math.max(0.5, d.sensitivity));
   d.deadzone = Math.min(0.2, Math.max(0.02, d.deadzone));
+  d.volume = Math.min(1, Math.max(0, Number.isFinite(d.volume) ? d.volume : 0.85));
   return d;
 }
 
@@ -71,8 +73,8 @@ export function saveSettings(s) {
 // 画质 → 实际渲染参数（真实生效，非仅改文字）
 export function qualityParams(q) {
   if (q === 'low') return { pixelRatio: 1, shadows: false, groundDetail: 0.5, far: 9000 };
-  if (q === 'high') return { pixelRatio: Math.min(window.devicePixelRatio || 1, 2), shadows: true, groundDetail: 1.5, far: 30000 };
-  return { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5), shadows: true, groundDetail: 1, far: 18000 };
+  if (q === 'high') return { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.75), shadows: true, groundDetail: 1.5, far: 30000 };
+  return { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, groundDetail: 1, far: 18000 };
 }
 
 export { DEFAULTS, VERSION };

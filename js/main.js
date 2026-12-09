@@ -8,7 +8,8 @@ import { takeoffRollM, landingRollM, runwayCheck, vrKtAtWeight } from './sim/per
 import { startEngine, stopEngine } from './sim/engine.js';
 import { scoreFlight } from './sim/scoring.js';
 import { createWorld } from './scene/world.js';
-import { buildAircraftModel } from './scene/model.js';
+import { buildAircraftModel, animateAircraft } from './scene/model.js';
+import { buildCockpit } from './scene/cockpit.js';
 import { drawInstruments } from './ui/instruments.js';
 import { InputController, bindStick, bindThrottle, bindHold, installInputSafety } from './input.js';
 import { loadRecords, saveRecord, deleteRecord, clearRecords, buildRecord } from './records.js';
@@ -319,7 +320,7 @@ $('sens').addEventListener('input', (e) => {
 $('chkGauges').addEventListener('change', (e) => { settings.showGauges = e.target.checked; saveSettings(settings); });
 $('chkSound').addEventListener('change', (e) => {
   settings.sound = e.target.checked; saveSettings(settings);
-  audio.set({ sound: settings.sound });
+  audio.set({ sound: settings.sound, volume: settings.volume });
 });
 $('chkAlerts').addEventListener('change', (e) => {
   settings.alerts = e.target.checked; saveSettings(settings);
@@ -412,16 +413,40 @@ $('btnHelp').onclick = () => show('panel-help');
 $('btnStartCustom').onclick = () => startFlight();
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => show('menu'));
 
+// 程序化环境贴图：天空渐变 + 地面色 → PMREM，给飞机 PBR 材质提供反射（金属/玻璃）
+function applyEnvironment(scene) {
+  try {
+    if (renderer && 'outputColorSpace' in renderer) {
+      const cv = document.createElement('canvas');
+      cv.width = 256; cv.height = 128;
+      const g2 = cv.getContext('2d');
+      const top = scene.background && scene.background.isColor ? scene.background : null;
+      const skyHex = '#' + (top ? top.getHexString() : '87b5d9');
+      const grd = g2.createLinearGradient(0, 0, 0, 128);
+      grd.addColorStop(0, '#0d2340'); grd.addColorStop(0.42, skyHex);
+      grd.addColorStop(0.52, '#cfd8dc'); grd.addColorStop(1, '#3d4b35');
+      g2.fillStyle = grd; g2.fillRect(0, 0, 256, 128);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const pm = new THREE.PMREMGenerator(renderer);
+      scene.environment = pm.fromEquirectangular(tex).texture;
+      scene.environmentIntensity = 0.55;
+      tex.dispose(); pm.dispose();
+    }
+  } catch (e) { console.warn('env map failed', e); }
+}
+
 // ---------------- 飞行会话 ----------------
 let flight = null;
 let renderer = null;
 // 依次尝试多组 WebGL 参数（软件渲染/旧 WebView 常常只接受其中某一组），全失败才降级 2D
 function createWebGL() {
   const opts = [
-    { antialias: true, powerPreference: 'high-performance' },
-    { antialias: false, powerPreference: 'default' },
-    { antialias: false, powerPreference: 'low-power', alpha: false, depth: true, stencil: false },
-    { antialias: false, alpha: false, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false },
+    { antialias: true, powerPreference: 'high-performance', logarithmicDepthBuffer: true },
+    { antialias: false, powerPreference: 'default', logarithmicDepthBuffer: true },
+    { antialias: false, powerPreference: 'low-power', alpha: false, depth: true, stencil: false, logarithmicDepthBuffer: true },
+    { antialias: false, alpha: false, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false, logarithmicDepthBuffer: true },
   ];
   for (let i = 0; i < opts.length; i++) {
     if (i > 0) {
@@ -806,11 +831,21 @@ async function startFlight() {
     await frame();
     if (flight) cleanupFlight();
     const world = createWorld(THREE, { airport: ap, runway: rwy, weather: wx, timeId: cfg.timeId, quality: qp });
+    if (renderer) applyEnvironment(world.scene);
 
     setLoad(55, '正在装配飞机…');
     await frame();
     const built = buildAircraftModel(ac);
     world.scene.add(built.group);
+    // V2.1：驾驶舱内部 3D 场景（仅驾驶舱视角可见，外部视角隐藏以省 Draw Calls）
+    let cockpit = null;
+    try {
+      if (ac.id !== 'c172') {
+        cockpit = buildCockpit(ac);
+        built.group.add(cockpit.group);
+        built.parts.cockpit = cockpit;
+      }
+    } catch (e) { console.warn('cockpit build failed', e); cockpit = null; }
 
     setLoad(75, '正在初始化飞行动力学…');
     await frame();
@@ -840,7 +875,7 @@ async function startFlight() {
     input.resetAll('start-flight');
 
     flight = {
-      st, world, built, input, camMode: 0, paused: false, over: false,
+      st, world, built, input, cockpit, camMode: 0, paused: false, over: false,
       orbit: { yaw: 0.6, pitch: 0.25, dist: ac.lengthM * 2.2 },
       chasePos: null, lastHud: 0, saved: false, crashTimer: 0,
       toastFlags: {}, timeId: cfg.timeId, wasOnGround: true,
@@ -854,6 +889,7 @@ async function startFlight() {
     audio.start();
     audio.set({ sound: settings.sound, alert: settings.alerts });
     bindFlightUI();
+    flight.baseDpr = renderer ? qp.pixelRatio : 1;
     applyCamVisibility();
     if (input._setThrUI) input._setThrUI(0);
     updateSysBtns();
@@ -895,9 +931,9 @@ function flightAction(a) {
   } else if (a === 'flap') {
     cycleFlap();
   } else if (a === 'camera') {
-    flight.camMode = (flight.camMode + 1) % 3;
+    flight.camMode = (flight.camMode + 1) % 5;
     applyCamVisibility();
-    toast(['驾驶舱视角', '外部追踪视角', '自由观察视角'][flight.camMode]);
+    toast(['驾驶舱视角', '外部追踪视角', '侧面视角', '尾部视角', '自由观察视角'][flight.camMode]);
   } else if (a === 'pause') {
     togglePause(true);
   } else if (a === 'engine') {
@@ -906,8 +942,19 @@ function flightAction(a) {
 }
 function applyCamVisibility() {
   if (!flight) return;
-  const hide = flight.camMode === 0;
-  (flight.built.parts.cockpitHide || []).forEach(o => { o.visible = !hide; });
+  const inCockpit = flight.camMode === 0;
+  // 驾驶舱视角：隐藏机体（避免看到自己机身内部）+ 显示驾驶舱；外部视角反之
+  // 只有真的建了驾驶舱模型才隐藏机体（否则驾驶舱视角会看到空镜）
+  const hideBody = inCockpit && !!flight.cockpit;
+  (flight.built.parts.cockpitHide || []).forEach(o => { o.visible = !hideBody; });
+  if (flight.cockpit) flight.cockpit.setVisible(inCockpit && !!flight.cockpit);
+  audio.setSpatial(inCockpit);
+  // 悬浮式仪表条：驾驶舱视角用 3D 显示屏代替，不再叠加一块"漂浮 UI"
+  const gm = document.getElementById('gauges');
+  if (gm) gm.style.display = (settings.showGauges && !inCockpit) ? '' : 'none';
+  // 调试信息只在开发者调试开关打开时出现
+  const dp = document.getElementById('debugPanel');
+  if (dp) dp.classList.toggle('hidden', !settings.debug || inCockpit);
 }
 // ---- 固定 960×540 设计空间：竖屏时自动旋转 90°，不依赖全屏/系统横屏锁 ----
 const STAGE_W = 960, STAGE_H = 540;
@@ -921,9 +968,9 @@ function cycleFlap() {
 }
 function toggleEngine() {
   const st = flight.st;
-  if (st.eng.on) { stopEngine(st.eng); toast('发动机已关车'); }
+  if (st.eng.on) { stopEngine(st.eng); audio.engineStop(); toast('发动机已关车'); }
   else {
-    if (startEngine(st.eng)) toast('发动机启动中…');
+    if (startEngine(st.eng)) { audio.engineStart(); toast('发动机启动中…'); }
     else toast('无燃油，无法启动！');
   }
   updateSysBtns();
@@ -944,6 +991,8 @@ function renderPauseSettings() {
   $('pauseSensVal').textContent = settings.sensitivity.toFixed(2) + '×';
   $('pauseGauges').checked = !!settings.showGauges;
   $('pauseSound').checked = !!settings.sound;
+  if ($('pauseVolume')) { $('pauseVolume').value = Math.round((settings.volume ?? 0.85) * 100); }
+  if ($('pauseVolVal')) $('pauseVolVal').textContent = Math.round((settings.volume ?? 0.85) * 100) + '%';
   document.querySelectorAll('#pauseQuality .chip').forEach(ch => ch.classList.toggle('sel', ch.dataset.q === settings.quality));
   document.querySelectorAll('#pauseAssist .chip').forEach(ch => ch.classList.toggle('sel', +ch.dataset.a === settings.assist));
 }
@@ -1009,8 +1058,14 @@ function bindFlightUI() {
   $('pauseGauges').onchange = (e) => { settings.showGauges = e.target.checked; saveSettings(settings); };
   $('pauseSound').onchange = (e) => {
     settings.sound = e.target.checked; saveSettings(settings);
-    audio.set({ sound: settings.sound });
+    audio.set({ sound: settings.sound, volume: settings.volume });
   };
+  if ($('pauseVolume')) $('pauseVolume').addEventListener('input', (e) => {
+    settings.volume = Number(e.target.value) / 100;
+    saveSettings(settings);
+    audio.set({ volume: settings.volume });
+    if ($('pauseVolVal')) $('pauseVolVal').textContent = Math.round(settings.volume * 100) + '%';
+  });
   $('btnResume').onclick = () => togglePause(false);
   $('btnRestart').onclick = () => { togglePause(false); startFlight(); };
   $('btnQuit').onclick = () => { togglePause(false); cleanupFlight(); show('menu'); };
@@ -1065,24 +1120,44 @@ function toast(msg, ms = 2200) {
   toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
-const camV = new THREE.Vector3(), tmpM = new THREE.Matrix4();
+const camV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpM = new THREE.Matrix4();
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 function loop(ts) {
   if (!flight) return;
   flight.raf = requestAnimationFrame(loop);
   const now = performance.now();
-  const dtReal = Math.min(0.05, flight.lastTs ? (now - flight.lastTs) / 1000 : 0.016);
-  flight._dtMs = dtReal * 1000;
-  flight._fps = (flight._fps ? flight._fps * 0.9 + (1 / Math.max(dtReal, 1e-3)) * 0.1 : 1 / Math.max(dtReal, 1e-3));
+  // rawDt：真实帧间隔（上限 0.25 s，防切换后台回来后一次跳太远）；视觉平滑仍用 dtReal（上限 0.05 s）
+  const rawDt = Math.min(0.5, flight.lastTs ? (now - flight.lastTs) / 1000 : 0.016);
+  const dtReal = Math.min(0.05, rawDt);
+  flight._dtMs = rawDt * 1000;
+  flight._fps = (flight._fps ? flight._fps * 0.9 + (1 / Math.max(rawDt, 1e-3)) * 0.1 : 1 / Math.max(rawDt, 1e-3));
+  // 自适应渲染分辨率：持续掉帧就降 DPR（不改地形/飞机细节），回落稳定后再慢慢升回
+  if (renderer && flight._fps && !flight.paused) {
+    flight._qT = (flight._qT || 0) + dtReal;
+    if (flight._qT > 1.5) {
+      flight._qT = 0;
+      const cur = renderer.getPixelRatio();
+      const base = flight.baseDpr || 1;
+      if (flight._fps < 42 && cur > 0.72) {
+        renderer.setPixelRatio(Math.max(0.72, cur * 0.85));
+        resize();
+        flight._dprDrops = (flight._dprDrops || 0) + 1;
+      } else if (flight._fps > 57 && cur < base - 0.01) {
+        renderer.setPixelRatio(Math.min(base, cur * 1.1));
+        resize();
+      }
+    }
+  }
   flight.lastTs = now;
   const st = flight.st;
   if (!flight.paused && !flight.over) {
     const ctl = flight.input.update(dtReal);
     // 物理以固定 1/60 步长推进（内部再细分子步）
-    flight.acc = (flight.acc || 0) + dtReal;
+    // 用真实帧间隔补步：慢设备上宁可多算几步物理，也不能让飞机变慢动作
+    flight.acc = (flight.acc || 0) + rawDt;
     let n = 0;
-    while (flight.acc >= 1 / 60 && n < 4) { stepFlight(st, ctl, 1 / 60); flight.acc -= 1 / 60; n++; }
-    if (n === 4) flight.acc = 0;
+    while (flight.acc >= 1 / 60 && n < 30) { stepFlight(st, ctl, 1 / 60); flight.acc -= 1 / 60; n++; }
+    if (n === 30) flight.acc = 0;
     // 驻车刹车未松时推油门，飞机不会动：必须给出明确提示，否则玩家会以为"油门失灵/飞机卡住"
     const gsNow = st.derived.gsKt || 0;
     if (st.parkBrake && st.onGround && gsNow < 2 && ctl.throttle > 0.25) {
@@ -1096,10 +1171,19 @@ function loop(ts) {
     } else { st._brakeHintAt = 0; if (!st.parkBrake) st._brakeHinted = false; }
   }
   const d = st.derived;
+  // 视觉量：襟翼角度（CONF 档位映射到角度）、减速板、起落架机械
+  const flapIdxNow = d.flapIdx || 0;
+  d.flapDegree = st.ac.flapMode === 'conf'
+    ? [0, 10, 15, 22, 35][Math.min(4, flapIdxNow)]
+    : (d.flapDeg || 0);
+  d.speedbrake = !!(st.onGround && ((flight.input.ctl.brake || flight.input.brakeTouch) ||
+    (st.stats.touchdown && (st.stats.totalTime - (st.stats.touchdownAt || 0)) < 3)));
   const { f, r, u } = getBasis(st);
   const grp = flight.built.group;
   const gearH = grp.userData.gearHeight;
-  const renderY = st.pos.y + gearH * (0.22 + 0.78 * st.gearPos);
+  // 机体原点在机身中心线，轮胎底在 -gearH：按物理 pos.y（轮线离地高度）对齐，
+  // 再把悬架压缩量抬回去，避免"落地瞬间整机突然下沉/穿地"。
+  const renderY = st.pos.y + gearH - Math.min(0.22, (d.gearComp || 0) * 0.22) * (st.onGround ? 1 : 0);
   // FDM 状态是跑道局部系；渲染位置须按跑道航向旋到世界系（与机场组同变换），
   // 否则航向非正北时飞机模型会偏离跑道（偏离量随离原点距离增大）。
   grp.position.set(st.pos.x, renderY, st.pos.z)
@@ -1107,47 +1191,81 @@ function loop(ts) {
   const negF = { x: -f.x, y: -f.y, z: -f.z };
   tmpM.makeBasis(new THREE.Vector3(r.x, r.y, r.z), new THREE.Vector3(u.x, u.y, u.z), new THREE.Vector3(negF.x, negF.y, negF.z));
   grp.quaternion.setFromRotationMatrix(tmpM);
-  // 螺旋桨与起落架动画
+  // V2.1：可动部件统一由 animateAircraft 驱动（襟翼/副翼/升降舵/方向舵/扰流板/
+  // 起落架收放与舱门/轮胎滚动/风扇/螺旋桨），全部读同一个飞行状态
   const parts = flight.built.parts;
-  if (parts.prop) parts.prop.rotation.z -= dtReal * (2 + (d.rpm || 0) * 0.03);
-  if (parts.gear && !st.ac.gearFixed) {
-    parts.gear.position.y = -(1 - st.gearPos) * 2.4;
-    parts.gear.visible = st.gearPos > 0.03;
+  animateAircraft(parts, st, d, dtReal);
+  if (flight.cockpit && flight.camMode === 0) {
+    flight.cockpit.update(d, st, now, flight.input.ctl);
   }
   // 相机
-  const cam = flight.cam || (flight.cam = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 42000));
+  const farPlane = (flight.world && flight.world.farPlane) || 42000;
+  const cam = flight.cam || (flight.cam = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.35, farPlane));
+  if (Math.abs(cam.far - farPlane) > 1) { cam.far = farPlane; cam.updateProjectionMatrix(); }
   const acPos = grp.position;
+  // 平滑用：位置向量 + 观察目标，统一做阻尼插值，任何切换都不会"跳"一下
+  if (!flight.camPos) flight.camPos = new THREE.Vector3();
+  if (!flight.camLook) flight.camLook = new THREE.Vector3();
+  const smooth = 1 - Math.exp(-dtReal * (flight.camMode === 0 ? 40 : 6));
+  let wantPos = camV, wantLook = tmpV2;
   if (flight.camMode === 0) {
-    const eye = grp.userData.eye;
+    // 驾驶舱：机长座椅眼位（坐舱内部模型给出，取不到时退回机体定义）
+    const eye = (flight.cockpit && flight.cockpit.eye) || grp.userData.eye;
     const ex = acPos.x + r.x * eye.x + u.x * eye.y - f.x * eye.z;
     const ey = acPos.y + r.y * eye.x + u.y * eye.y - f.y * eye.z;
     const ez = acPos.z + r.z * eye.x + u.z * eye.y - f.z * eye.z;
-    cam.position.set(ex, ey, ez);
+    wantPos.set(ex, ey, ez);
+    // 视线：机头方向略下压，兼顾跑道与仪表台
+    wantLook.set(ex + f.x * 40 - u.x * 3.2, ey + f.y * 40 - u.y * 3.2, ez + f.z * 40 - u.z * 3.2);
     cam.up.set(u.x, u.y, u.z);
-    cam.lookAt(ex + f.x * 60, ey + f.y * 60, ez + f.z * 60);
+    cam.fov = Math.min(72, 62 + Math.abs(st.pitch) * 0.06);
   } else if (flight.camMode === 1) {
-    const dist = st.ac.lengthM * 1.15 + 6;
-    const tx = acPos.x - f.x * dist + u.x * dist * 0.32;
-    const ty = Math.max(acPos.y - f.y * dist + u.y * dist * 0.32, 1.2);
-    const tz = acPos.z - f.z * dist + u.z * dist * 0.32;
-    if (!flight.chasePos) flight.chasePos = new THREE.Vector3(tx, ty, tz);
-    flight.chasePos.lerp(camV.set(tx, ty, tz), 1 - Math.exp(-dtReal * 5));
-    cam.position.copy(flight.chasePos);
+    const dist = st.ac.lengthM * 0.85 + 8;
+    wantPos.set(acPos.x - f.x * dist + u.x * dist * 0.26,
+      Math.max(acPos.y - f.y * dist + u.y * dist * 0.26, 1.4),
+      acPos.z - f.z * dist + u.z * dist * 0.26);
+    wantLook.set(acPos.x + f.x * 22, acPos.y + f.y * 22, acPos.z + f.z * 22);
     cam.up.set(0, 1, 0);
-    cam.lookAt(acPos.x + f.x * 20, acPos.y + f.y * 20, acPos.z + f.z * 20);
+    cam.fov = 60;
+  } else if (flight.camMode === 2) {
+    // 侧面平视（看起落架与机翼动作）
+    const dist = st.ac.lengthM * 1.02 + 7;
+    wantPos.set(acPos.x + r.x * dist - f.x * dist * 0.12,
+      Math.max(acPos.y + 2.2, 2.0), acPos.z + r.z * dist - f.z * dist * 0.12);
+    wantLook.set(acPos.x, acPos.y + 0.4, acPos.z);
+    cam.up.set(0, 1, 0);
+    cam.fov = 50;
+  } else if (flight.camMode === 3) {
+    // 尾部跟踪
+    const dist = st.ac.lengthM * 0.75 + 9;
+    wantPos.set(acPos.x - f.x * dist + u.x * dist * 0.55,
+      Math.max(acPos.y + dist * 0.55, 1.5), acPos.z - f.z * dist + u.z * dist * 0.55);
+    wantLook.set(acPos.x, acPos.y, acPos.z);
+    cam.up.set(0, 1, 0);
+    cam.fov = 58;
   } else {
     const o = flight.orbit;
-    const cx = acPos.x + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist;
-    const cyy = acPos.y + Math.sin(o.pitch) * o.dist;
-    const cz = acPos.z + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist;
-    cam.position.set(cx, Math.max(cyy, 0.8), cz);
+    wantPos.set(acPos.x + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
+      Math.max(acPos.y + Math.sin(o.pitch) * o.dist, 0.9),
+      acPos.z + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist);
+    wantLook.set(acPos.x, acPos.y, acPos.z);
     cam.up.set(0, 1, 0);
-    cam.lookAt(acPos.x, acPos.y, acPos.z);
+    cam.fov = 62;
   }
+  // 阻尼插值（驾驶舱视角响应快，外部视角跟随柔和），避免逐帧突变造成的抖动
+  if (!flight._camInit) { flight.camPos.copy(wantPos); flight.camLook.copy(wantLook); flight._camInit = true; }
+  flight.camPos.lerp(wantPos, flight.camMode === 0 ? 1 : smooth);
+  flight.camLook.lerp(wantLook, flight.camMode === 0 ? 1 : smooth);
+  cam.position.copy(flight.camPos);
+  cam.lookAt(flight.camLook);
+  if (cam.fov !== flight._fov) { flight._fov = cam.fov; cam.updateProjectionMatrix(); }
   // 音效（发动机跟随转速/油门，接地触发撞击声）
   if (!flight.paused) audio.update(st.ac, {
     engineRunning: d.engineRunning, rpm: d.rpm, n1: d.n1, stalled: d.stalled,
     gearWarn: gearWarnCheck(st), fuelLow: d.fuelLow,
+    throttle: flight.input.ctl.throttle,
+    gearTarget: st.gearTarget, ias: d.iasKt, gsKt: d.gsKt,
+    altAgl: st.pos.y, vsMs: d.vsMs,
   }, dtReal);
   if (st.onGround && flight.wasOnGround === false && st.stats.touchdown) {
     audio.touchdown(st.stats.touchdown.sinkMs);
@@ -1169,8 +1287,10 @@ function loop(ts) {
       `空速 <b>${Math.round(finite(spd))}</b> ${metric ? 'km/h' : 'kt'}<br>高度 <b>${Math.round(finite(alt))}</b> ${metric ? 'm' : 'ft'}<br>航向 <b>${hdg}°</b> · 升降 <b>${vs >= 0 ? '+' : ''}${Math.round(finite(vs))}</b> ${metric ? 'm/s' : 'fpm'}<br>阶段 <b>${d.phaseLabel || '停机'}</b>`;
     $('hudRight').innerHTML =
       `${st.ac.short} · ${st.ap.icao} ${st.rwy.id}<br>燃油 <b>${Math.round(finite(d.fuelKg))}</b> kg · ${st.wx.name}<br>${st.onGround ? '地面' : '空中'} · ${d.engineRunning ? '发动机运转' : '发动机停车'}`;
-    if (settings.showGauges) drawInstruments($('gauges'), d, st.ac, flight.input.ctl, gearWarnCheck(st), settings.units);
-    $('gauges').style.display = settings.showGauges ? '' : 'none';
+    // 驾驶舱视角：3D 显示屏已经取代悬浮仪表条，不再重复绘制（也省一次 canvas 重绘）
+    const gaugeOn = settings.showGauges && flight.camMode !== 0;
+    if (gaugeOn) drawInstruments($('gauges'), d, st.ac, flight.input.ctl, gearWarnCheck(st), settings.units);
+    $('gauges').style.display = gaugeOn ? '' : 'none';
     updateSysBtns();
     updateDebugPanel();
     // 警告
@@ -1337,6 +1457,8 @@ window.__HFS = {
   get flight() { return flight; },
   get cfg() { return cfg; },
   get settings() { return settings; },
+  get audio() { return audio; },
+  get renderer() { return renderer; },
   start: () => startFlight(),
   end: () => {
     const st = flight && flight.st;

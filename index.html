@@ -39,7 +39,7 @@
       <div class="logo-mark big">✈</div>
       <h1>HENG FLIGHT SIMULATOR</h1>
       <p class="subtitle">珩の全球飞行模拟器</p>
-      <p class="version">版本 HFS V2.0 · build 2026-12-09 r12</p>
+      <p class="version">版本 HFS V2.1 · build 2026-12-09 r13</p>
     </header>
     <nav class="menu-grid">
       <button class="btn primary big-btn" id="btnQuick">▶ 快速开始</button>
@@ -202,6 +202,8 @@
           </div>
           <label class="check-row"><input type="checkbox" id="pauseGauges" checked> 显示仪表组</label>
           <label class="check-row"><input type="checkbox" id="pauseSound" checked> 音效</label>
+          <div class="slider-row"><label>主音量 <span id="pauseVolVal"></span></label>
+            <input type="range" id="pauseVolume" min="0" max="100" value="85"></div>
           <div class="chip-line"><span>飞行辅助</span>
             <div class="card-row" id="pauseAssist">
               <button class="btn chip" data-a="0">关</button>
