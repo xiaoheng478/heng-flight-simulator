@@ -5,6 +5,7 @@
 export function createAudio() {
   let ctx = null, master = null;
   let engineOsc = null, engineGain = null, jetNoise = null, jetFilter = null;
+  let kind = null;                  // 'piston' | 'jet'：当前音源对应的机型类型
   let enabled = true, alerts = true, started = false;
 
   function ensure() {
@@ -20,10 +21,20 @@ export function createAudio() {
     return ctx;
   }
 
+  // 停机并释放当前发动机音源（换机型时必须重建，否则以 C172 的音色飞 737）
+  function teardownEngine() {
+    try { if (engineOsc) { engineOsc.stop(); engineOsc.disconnect(); } } catch (e) { /* 已停止 */ }
+    try { if (jetNoise) { jetNoise.stop(); jetNoise.disconnect(); } } catch (e) { /* 已停止 */ }
+    try { if (jetFilter) jetFilter.disconnect(); } catch (e) { /* 已断开 */ }
+    try { if (engineGain) engineGain.disconnect(); } catch (e) { /* 已断开 */ }
+    engineOsc = null; jetNoise = null; jetFilter = null; engineGain = null; kind = null;
+  }
+
   function ensureEngine(isJet) {
     const c = ensure();
     if (!c) return;
-    if (engineOsc || jetNoise) return;
+    if (engineGain && kind === (isJet ? 'jet' : 'piston')) return;
+    if (engineGain) teardownEngine();
     engineGain = c.createGain();
     engineGain.gain.value = 0;
     engineGain.connect(master);
@@ -39,12 +50,14 @@ export function createAudio() {
       jetFilter.type = 'bandpass'; jetFilter.frequency.value = 900; jetFilter.Q.value = 0.7;
       jetNoise.connect(jetFilter); jetFilter.connect(engineGain);
       jetNoise.start();
+      kind = 'jet';
     } else {
       engineOsc = c.createOscillator();
       engineOsc.type = 'sawtooth';
       engineOsc.frequency.value = 70;
       engineOsc.connect(engineGain);
       engineOsc.start();
+      kind = 'piston';
     }
   }
 
@@ -53,7 +66,7 @@ export function createAudio() {
   }
 
   // 每帧更新：音量/音高跟随发动机转速与油门
-  function update(ac, d) {
+  function update(ac, d, dt = 1 / 60) {
     if (!started) return;
     if (!enabled) { if (engineGain) engineGain.gain.value = 0; return; }
     ensureEngine(ac.engineKind === 'jet');
@@ -63,13 +76,13 @@ export function createAudio() {
     engineGain.gain.value = Math.max(0, Math.min(0.3, lvl));
     if (engineOsc) engineOsc.frequency.value = 62 + (d.rpm || 0) * 0.055;
     if (jetFilter) jetFilter.frequency.value = 600 + (d.n1 || 0) * 11;
-    alertTick(d);
+    alertTick(d, dt);
   }
 
   let alertT = 0;
-  function alertTick(d) {
+  function alertTick(d, dt) {
     if (!alerts) return;
-    alertT += 0.016;
+    alertT += Number.isFinite(dt) ? Math.min(dt, 0.1) : 0.016;
     if (d.stalled) { if (alertT > 0.22) { alertT = 0; beep(880, 0.1, 0.5); beep(660, 0.1, 0.5, 0.12); } }
     else if (d.gearWarn) { if (alertT > 1.0) { alertT = 0; beep(520, 0.22, 0.4); } }
     else if (d.fuelLow) { if (alertT > 2.4) { alertT = 0; beep(440, 0.5, 0.35); } }
@@ -120,7 +133,7 @@ export function createAudio() {
   }
   function dispose() {
     started = false;
-    if (engineGain) engineGain.gain.value = 0;
+    teardownEngine();
     if (ctx && ctx.state === 'running') ctx.suspend();
   }
 

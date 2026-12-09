@@ -65,6 +65,42 @@ export function buildAircraftModel(ac) {
     g.add(gear);
     g.userData.eye = { x: 0.28, y: 0.6, z: -0.75 };  // 驾驶舱视角（飞行员头部位置）
     g.userData.gearHeight = 1.25;                     // 停机时重心离地（用于渲染对齐）
+  } else if (ac.id === 'a320') {
+    // A320-200：更短的窄体机身、翼梢小翼、双发吊舱（与 737 比例不同，便于肉眼区分）
+    const fus = cyl(1.85, 1.85, 26, white, 0, 0, 1.5, 'z', 20); g.add(fus);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(1.85, 18, 12), mat(white));
+    nose.scale.set(1, 0.9, 1.5); nose.position.set(0, -0.1, -11.4); nose.castShadow = true; g.add(nose);
+    const tailC = cyl(0.48, 1.8, 6.2, white, 0, 0.5, 14.2, 'z', 16); tailC.rotation.x = Math.PI / 2 + 0.1; g.add(tailC);
+    const glassJ = box(2.5, 0.5, 0.85, 0x10161f, 0, 0.72, -13.0, { roughness: 0.15, metalness: 0.4 });
+    g.add(glassJ);
+    const bandJ = box(3.76, 0.45, 21, 0x2c3e50, 0, 0.42, 1.6, { roughness: 0.3 });
+    g.add(bandJ);
+    parts.cockpitHide = [glassJ, bandJ];
+    g.add(box(3.78, 0.32, 26, accent, 0, -0.52, 1.5));
+    for (const s of [-1, 1]) {
+      // A320 主翼：弦长更大、后掠角略小
+      const wing = box(16.2, 0.26, 3.7, white, s * 9.0, -0.9, 1.6);
+      wing.rotation.y = s * -0.36; wing.rotation.z = s * 0.05; g.add(wing);
+      // 翼梢小翼（A320 标志性 2.4 m 小翼）
+      const winglet = box(0.1, 1.9, 0.9, accent, s * 17.0, 0.05, 4.6);
+      winglet.rotation.y = s * -0.36; g.add(winglet);
+      const eng = cyl(1.0, 0.9, 3.3, 0xd7dbdd, s * 5.4, -1.65, -1.0, 'z', 16); g.add(eng);
+      const intake = cyl(0.88, 0.88, 0.22, 0x111111, s * 5.4, -1.65, -2.65, 'z', 16); g.add(intake);
+    }
+    const fin = box(0.26, 5.2, 3.1, accent, 0, 3.3, 15.2); fin.rotation.x = 0.32; g.add(fin);
+    g.add(box(11.2, 0.2, 2.0, white, 0, 1.45, 16.0));
+    const gear = parts.gear;
+    gear.add(cyl(0.07, 0.07, 1.9, 0x777777, 0, -2.1, -10.0));
+    gear.add(cyl(0.4, 0.4, 0.28, dark, -0.28, -3.05, -10.0, 'x'));
+    gear.add(cyl(0.4, 0.4, 0.28, dark, 0.28, -3.05, -10.0, 'x'));
+    for (const s of [-1, 1]) {
+      gear.add(cyl(0.08, 0.08, 2.1, 0x777777, s * 2.0, -2.2, 2.8));
+      gear.add(cyl(0.52, 0.52, 0.33, dark, s * 2.0, -3.3, 2.5, 'x'));
+      gear.add(cyl(0.52, 0.52, 0.33, dark, s * 2.0, -3.3, 3.5, 'x'));
+    }
+    g.add(gear);
+    g.userData.eye = { x: 0.82, y: 1.2, z: -12.4 };
+    g.userData.gearHeight = 3.4;
   } else {
     // B737-800：机身圆柱 + 机头/尾锥
     const fus = cyl(1.88, 1.88, 30, white, 0, 0, 2, 'z', 20); g.add(fus);

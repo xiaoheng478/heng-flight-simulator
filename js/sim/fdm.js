@@ -30,7 +30,7 @@ export function isaDensity(altMslM) {
 
 export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset, windDirDeg, assist = 1 }) {
   const eng = createEngine(aircraft, fuelKg);
-  const payloadKg = aircraft.id === 'c172' ? 170 : 15400;
+  const payloadKg = Number.isFinite(aircraft.payloadKg) ? aircraft.payloadKg : (aircraft.id === 'c172' ? 170 : 15400);
   return {
     ac: aircraft, ap: airport, rwy: runway, wx: weatherPreset, windDirDeg,
     eng, payloadKg,
@@ -53,10 +53,12 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
       maxAltMsl: airport.elevM, maxSpeedKt: 0,
       touchdown: null,
       stallTime: 0, stallEvents: 0, overspeed: false, wasAirborne: false,
+      maxLoadFactor: 0, excessLoad: false, highAoaTime: 0, takeoffSpeedKt: 0,
       events: [],
     },
     derived: {},
     _stallLatch: false, _eo: null, _alpha: 0, _V: 0, _stalled: false,
+    _nz: 1, _alphaCrit: 15, _excessLatch: false,
   };
 }
 
@@ -208,6 +210,22 @@ function stepOnce(st, ctl, dt) {
   const q = 0.5 * rho * V * V;
   const lift = q * S * cl;
   const drag = q * S * cd;
+  // 法向过载 nz ≈ 升力/重力（结构限制在 ac.loadLimit；运输类 +2.5g，轻型机更高）
+  const nz = W > 0 ? lift / W : 0;
+  st._nz = nz;
+  st._alphaCrit = alphaCrit;
+  if (Math.abs(nz) > st.stats.maxLoadFactor) st.stats.maxLoadFactor = Math.abs(nz);
+  const loadLimit = Number.isFinite(ac.loadLimit) ? ac.loadLimit : 2.5;
+  if (!st.onGround && Math.abs(nz) > loadLimit) {
+    st.stats.excessLoad = true;
+    if (!st._excessLatch) {
+      st._excessLatch = true;
+      logEvent(st, `过载超限（${Math.abs(nz).toFixed(1)} g，限制 ${loadLimit} g）`);
+      st.damaged = true;
+    }
+  } else if (!st.onGround && Math.abs(nz) < loadLimit * 0.7) {
+    st._excessLatch = false;
+  }
 
   // --- 推力 ---
   let thrust = 0;
@@ -221,10 +239,12 @@ function stepOnce(st, ctl, dt) {
   }
 
   // --- 姿态动力学 ---
-  const qRef = 0.5 * 1.225 * Math.pow(ac.id === 'c172' ? 30 : 75, 2);
+  // 操纵效率与角速度上限按机型数据取值（C172 轻巧、客机沉重），不再按机型名写死
+  const qRefKt = Number.isFinite(ac.qRefKt) ? ac.qRefKt : (ac.id === 'c172' ? 30 : 75);
+  const qRef = 0.5 * 1.225 * Math.pow(qRefKt * KT, 2);
   const eff = clamp(q / qRef, 0, 1.15);
-  const maxPitchRate = ac.id === 'c172' ? 26 : 13;
-  const maxRollRate = ac.id === 'c172' ? 60 : 38;
+  const maxPitchRate = Number.isFinite(ac.pitchRateMax) ? ac.pitchRateMax : 13;
+  const maxRollRate = Number.isFinite(ac.rollRateMax) ? ac.rollRateMax : 38;
   const alphaTrim = 3 + flapFrac * 1.5 - ctl.throttle * 1.2;
   let pitchAcc;
   if (st.onGround) {
@@ -280,7 +300,10 @@ function stepOnce(st, ctl, dt) {
     const gsKt = Math.hypot(st.vel.x, st.vel.z) / KT;
     const latDev = st.pos.x;          // 局部系：x 即横向偏差
     const alongM = -st.pos.z;         // 局部系：-z 为沿跑道距离
-    st.stats.touchdown = { sinkMs: sink, speedKt: gsKt, latDevM: latDev, distFromThresholdM: alongM, atTime: st.stats.totalTime };
+    st.stats.touchdown = {
+      sinkMs: sink, speedKt: gsKt, latDevM: latDev, distFromThresholdM: alongM,
+      atTime: st.stats.totalTime, nz: Math.abs(st._nz || 1),
+    };
     const gearDown = st.gearPos > 0.9;
     if (!gearDown) {
       st.gearUpLanding = true;
@@ -312,6 +335,12 @@ function stepOnce(st, ctl, dt) {
   if (altMsl > st.stats.maxAltMsl) st.stats.maxAltMsl = altMsl;
   if (!st.onGround && spdKt > ac.vneKt) st.stats.overspeed = true;
   st._alpha = alpha; st._V = V; st._stalled = stalled && !st.onGround;
+  st._alphaHigh = alpha > alphaCrit - 4 && !st._stalled;
+  if (st._alphaHigh && !st.onGround) st.stats.highAoaTime += dt;
+  if (st._alphaHigh && !st.onGround && !st.stats.highAoaLogged) {
+    st.stats.highAoaLogged = true;
+    logEvent(st, `迎角偏大（${alpha.toFixed(1)}°，临界 ${alphaCrit.toFixed(0)}°）`);
+  }
 }
 
 function stepGround(st, ctl, dt, P) {
@@ -354,7 +383,10 @@ function stepGround(st, ctl, dt, P) {
   if (lift >= W * 0.99 && (st.pitch > 2 || P.V > st.ac.vrefKt * KT * 1.3)) {
     st.onGround = false;
     st.vel.y = Math.max(st.vel.y, 0.8); // 起落架卸载的初始上升速度，避免同一步内被判接地
-    if (!st.stats.wasAirborne) logEvent(st, '离地起飞');
+    if (!st.stats.wasAirborne) {
+      st.stats.takeoffSpeedKt = P.V / KT;
+      logEvent(st, '离地起飞');
+    }
     st.stats.wasAirborne = true;
   }
 }
@@ -400,7 +432,14 @@ function updateDerived(st) {
     vsFpm: st.vel.y * 196.85,
     heading: st.heading, pitch: st.pitch, roll: st.roll,
     alphaDeg: st._alpha || 0,
+    alphaCrit: st._alphaCrit || 15,
+    alphaHigh: !!st._alphaHigh,
     stalled: !!st._stalled,
+    // 地面静止时升力≈0，但重量由起落架承担，显示 1.0 g 更符合仪表含义
+    loadFactor: (st.onGround && st._V < 5) ? 1 : (st._nz || 0),
+    loadLimit: Number.isFinite(st.ac.loadLimit) ? st.ac.loadLimit : 2.5,
+    maxLoadFactor: st.stats.maxLoadFactor || 0,
+    excessLoad: !!st.stats.excessLoad,
     onGround: st.onGround,
     rpm: st._eo ? st._eo.rpmDisplay : 0,
     n1: st._eo ? st._eo.n1Pct : 0,

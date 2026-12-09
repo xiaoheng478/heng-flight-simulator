@@ -33,6 +33,11 @@ export const AIRCRAFT = [
     vrefKt: 61,            // 进近参考速度（短五边 55-65kt）
     maxThrustN: 3400,      // 静推力近似（180hp 螺旋桨）
     fuelBurnKgPerHFull: 36, // 全油门约 10 美制加仑/小时 ≈ 27-36 kg/h，取上限近似
+    payloadKg: 170,        // 驾驶员+燃油以外的载荷（近似 2 人）
+    qRefKt: 30,            // 操纵效率参考动压对应速度（舵面在低速时效率低）
+    pitchRateMax: 26,      // 最大俯仰角速度（deg/s）
+    rollRateMax: 60,       // 最大滚转角速度（deg/s）
+    loadLimit: 3.8,        // 结构过载限制（utility 类）
     gearFixed: true,       // 固定起落架
     flapSteps: [0, 10, 20, 30],
     prop: true,
@@ -40,6 +45,48 @@ export const AIRCRAFT = [
     climbFpm: 700,         // 海平面爬升率量级（POH）
     cruiseNote: '122 kt TAS（真空速，巡航功率 55%）',
     sourceText: '数据来源：Cessna 172S POH 公开数据（最大起飞重量、空重、可用燃油 53 US gal、IO-360-L2A 180 hp、Vs1/Vs0、起飞滑跑距离、爬升率）。速度与推力为公开规格值，游戏内气动系数按公开极曲线估算。',
+  },
+  {
+    id: 'a320',
+    name: 'Airbus A320-200',
+    short: 'A320',
+    type: '双发涡扇窄体客机',
+    modelKind: 'procedural-basic',
+    modelNote: '程序化基础模型（下单翼/双发翼下吊舱/可收放起落架）',
+    mtowKg: 78000,         // 公开规格（A320-200 最大起飞重量 77-78 t）
+    emptyKg: 42600,        // OEW 公开量级
+    fuelCapKg: 24210,      // 26,730 L 航油 ≈ 24,210 kg（密度 0.8）
+    fuelCapL: 26730,
+    engine: '2 × CFM56-5B4/P 涡扇发动机',
+    engineKind: 'jet',
+    maxThrustN: 2 * 120000, // 每台约 120 kN（26,700 lbf）
+    wingAreaM2: 122.6,
+    wingSpanM: 35.8,
+    lengthM: 37.57,
+    clMax: 1.93,
+    clMaxFlaps: 2.70,
+    cd0: 0.0255,
+    oswald: 0.78,
+    stallCleanKt: 123,     // MTOW 量级（游戏内按实时重量与密度计算）
+    stallFlapsKt: 108,
+    rotateKt: 145,
+    cruiseKt: 450,
+    cruiseNote: '450 kt TAS（约 M0.78，巡航高度 35,000 ft 的真空速；海平面表速远低于此）',
+    vneKt: 350,            // VMO 350 kt（表速）
+    vrefKt: 140,           // CONF FULL 参考
+    fuelBurnKgPerHFull: 11000,
+    payloadKg: 15400,
+    qRefKt: 80,
+    pitchRateMax: 12,
+    rollRateMax: 36,
+    loadLimit: 2.5,
+    flapMode: 'conf',      // 空客襟翼为 CONF 1/2/3/FULL 档位，不是角度
+    gearFixed: false,
+    flapSteps: [0, 1, 2, 3, 4],
+    prop: false,
+    takeoffRollM: 2100,
+    climbFpm: 2200,
+    sourceText: '数据来源：Airbus A320-200 公开规格（MTOW 78,000 kg、OEW 42,600 kg、燃油 26,730 L、2×CFM56-5B 每台约 120 kN、VMO 350 kt、翼展 35.8 m、翼面积 122.6 m²）。襟翼为 CONF 1/2/3/FULL 档位，气动系数按公开极曲线估算。',
   },
   {
     id: 'b738',
@@ -69,6 +116,12 @@ export const AIRCRAFT = [
     vneKt: 340,            // VMO 近似（低空）
     vrefKt: 142,           // Flap 30 参考
     fuelBurnKgPerHFull: 11800, // 双发全推力量级；巡航约 2,500-3,200 kg/h 由油门曲线决定
+    payloadKg: 15400,      // 典型载客+行李载荷
+    qRefKt: 75,
+    pitchRateMax: 13,
+    rollRateMax: 38,
+    loadLimit: 2.5,        // 运输类结构限制 +2.5/-1.0 g
+    flapMode: 'deg',
     gearFixed: false,
     flapSteps: [0, 1, 5, 15, 30, 40],
     prop: false,

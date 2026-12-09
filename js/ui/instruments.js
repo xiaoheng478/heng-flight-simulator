@@ -16,7 +16,7 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
   const g = cv.getContext('2d');
   const W = cv.width, H = cv.height;
   g.clearRect(0, 0, W, H);
-  g.fillStyle = 'rgba(10,14,20,0.82)';
+  g.fillStyle = 'rgba(9,13,19,0.94)';
   g.beginPath(); g.roundRect(0, 0, W, H, 14); g.fill();
 
   const metric = units === 'metric';
@@ -56,20 +56,30 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
 
   // ---- 右侧发动机/燃油/构型面板（完全在 xs[4] 表盘之外） ----
   const rx = LAYOUT.panelX, bw = LAYOUT.panelW;
+  // 独立底板 + 左侧分隔线：与 5 个圆表在视觉上分开，任何分辨率下都清楚是两块区域
+  g.fillStyle = 'rgba(6,10,15,0.55)';
+  g.beginPath(); g.roundRect(rx - 18, 10, bw + 30, H - 20, 10); g.fill();
+  g.strokeStyle = 'rgba(90,130,170,0.45)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(rx - 18, 10); g.lineTo(rx - 18, H - 10); g.stroke();
   const rows = [
     { y: 30, label: ac.engineKind === 'jet' ? 'N1 %' : 'RPM',
       frac: ac.engineKind === 'jet' ? fmt(d.n1) / 104 : fmt(d.rpm) / ac.maxRpm,
       color: (ac.engineKind === 'jet' ? fmt(d.n1) > 100 : fmt(d.rpm) > ac.maxRpm * 0.96) ? '#e74c3c' : '#57c46a',
-      val: ac.engineKind === 'jet' ? fmtInt(d.n1) : String(Math.round(fmt(d.rpm) / 10) * 10) },
-    { y: 66, label: 'THR %', frac: fmt(ctl.throttle), color: '#e8b23a', val: String(fmtInt(ctl.throttle * 100)) },
+      val: ac.engineKind === 'jet' ? fmtInt(d.n1) + '%' : String(Math.round(fmt(d.rpm) / 10) * 10) },
+    { y: 66, label: 'THR %', frac: fmt(ctl.throttle), color: '#e8b23a', val: fmtInt(ctl.throttle * 100) + '%' },
     { y: 102, label: 'FUEL', frac: fmt(d.fuelFrac), color: fmt(d.fuelFrac) < 0.15 ? '#e74c3c' : '#4aa3d8',
       val: fmtInt(d.fuelKg) + 'kg' },
   ];
+  // 每行：标签在左、数值右对齐放在同一基线，进度条在下方独立一行
+  // （旧版把数值画在 15px 高的条内，缩小到手机尺寸后字比条还高，会被上下行裁切）
   for (const r of rows) {
-    g.fillStyle = '#9fb4c8'; g.font = '11px system-ui'; g.textAlign = 'left';
+    g.fillStyle = '#d7e6f3'; g.font = 'bold 11.5px system-ui'; g.textAlign = 'left';
     g.fillText(r.label, rx, r.y);
-    bar(g, rx, r.y + 4, bw, 15, r.frac, r.color);
-    barVal(g, rx, r.y + 4, bw, 15, r.val);
+    g.textAlign = 'right';
+    g.fillStyle = '#ffffff'; g.font = 'bold 12px system-ui';
+    g.fillText(r.val, rx + bw, r.y);
+    g.textAlign = 'left';
+    bar(g, rx, r.y + 5, bw, 13, r.frac, r.color);
   }
   // 构型指示（一行两列，留足间距）
   const gearTxt = ac.gearFixed ? 'GEAR 固定'
@@ -79,7 +89,7 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
   g.fillText(gearTxt, rx, 143);
   g.fillStyle = '#dfe9f2';
   g.textAlign = 'right';
-  g.fillText('FLAP ' + Math.round(fmt(d.flapDeg)) + '°', rx + bw, 143);
+  g.fillText('FLAP ' + flapText(ac, fmt(d.flapDeg)), rx + bw, 143);
   g.textAlign = 'left';
   if (gearWarn) {
     g.fillStyle = '#e74c3c'; g.font = 'bold 13px system-ui';
@@ -90,6 +100,16 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
     g.fillText('STALL', xs[1], cy - R - 6);
   }
   g.textAlign = 'left';
+}
+
+// 襟翼文案：空客按 CONF 档位，波音/塞斯纳按角度
+function flapText(ac, v) {
+  if (ac && ac.flapMode === 'conf') {
+    const steps = ac.flapSteps || [];
+    const i = steps.indexOf(v);
+    return i <= 0 ? '0' : (i === steps.length - 1 ? 'FULL' : 'CONF ' + i);
+  }
+  return Math.round(v) + '°';
 }
 
 function gaugeBase(g, x, y, R, title) {
@@ -161,17 +181,6 @@ function bar(g, x, y, w, h, frac, color) {
   const f = Math.max(0, Math.min(1, fmt(frac, 0)));
   g.fillStyle = color; g.fillRect(x, y, w * f, h);
   g.strokeStyle = '#3d4a58'; g.lineWidth = 1; g.strokeRect(x, y, w, h);
-}
-// 数值画在条内右端（白字带深色描边，任何填充比例下都可读）
-function barVal(g, x, y, w, h, text) {
-  g.font = 'bold 12px system-ui';
-  g.textAlign = 'right';
-  g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.65)';
-  const tx = x + w - 5, ty = y + h - 4;
-  g.strokeText(text, tx, ty);
-  g.fillStyle = '#ffffff';
-  g.fillText(text, tx, ty);
-  g.textAlign = 'left';
 }
 function num(g, x, y, v, size) {
   g.fillStyle = '#ffffff'; g.font = `bold ${size}px system-ui`; g.textAlign = 'center';

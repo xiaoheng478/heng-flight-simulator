@@ -241,8 +241,15 @@ body.theme-light .load-title { color: #12202c; }
 #orientGate .btn { width: 100%; }
 
 /* ---------- V2：调试数据面板 ---------- */
-#debugPanel { position: absolute; left: 8px; top: 104px; z-index: 30; margin: 0;
+#debugPanel { position: absolute; left: 8px; top: 142px; z-index: 30; margin: 0;
   font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #b7f5c8;
   background: rgba(4,10,16,.82); border: 1px solid #1d3b2a; border-radius: 8px;
-  padding: 6px 8px; white-space: pre; pointer-events: none; max-width: 46%; }
-#flight.portraitUI #debugPanel { top: 108px; left: 6px; max-width: 60%; font-size: 11px; }
+  padding: 6px 8px; white-space: pre; pointer-events: none; max-width: 38%; }
+#flight.portraitUI #debugPanel { top: 122px; left: 6px; max-width: 60%; font-size: 11px; }
+
+/* 驻车刹车未松的提示脉冲（只闪边框，不改布局，避免挤压按钮） */
+#btnBrake.pulse { animation: brakePulse 0.9s ease-in-out 4; }
+@keyframes brakePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232,178,58,0.0); border-color: var(--line); }
+  50% { box-shadow: 0 0 0 6px rgba(232,178,58,0.25); border-color: #e8b23a; }
+}

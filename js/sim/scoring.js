@@ -8,6 +8,8 @@
 // - 接地速度偏差：|接地速度 - Vref| ≤ 10 kt 不扣；每多 1 kt 扣 0.5 分（上限 15）。
 // - 失速事件：每次扣 5 分（上限 15）。超速（超过 VNE）：扣 10 分。
 // - 机腹着陆（未放起落架）：扣 30 分。重着陆损伤：扣 15 分（与接地速度扣分可叠加）。
+// - 过载超限（任一时刻法向过载超过机型结构限制）：扣 8 分。
+// - 接地过载 > 2.0 g：每多 0.1 g 扣 1 分（上限 10）。
 // - 未完成着陆（未接地或未停稳）：最高 40 分。
 export function scoreFlight(st, stopped) {
   const s = st.stats;
@@ -50,7 +52,14 @@ export function scoreFlight(st, stopped) {
   }
   if (s.overspeed) { items.push({ label: '飞行中超过最大速度 (VNE)', delta: -10 }); score -= 10; }
   if (st.gearUpLanding) { items.push({ label: '未放起落架着陆', delta: -30 }); score -= 30; }
-  if (st.damaged) { items.push({ label: '飞机损伤（重着陆）', delta: -15 }); score -= 15; }
+  if (st.damaged) { items.push({ label: '飞机损伤（重着陆/过载）', delta: -15 }); score -= 15; }
+  if (s.excessLoad) { items.push({ label: `过载超限（最大 ${(s.maxLoadFactor || 0).toFixed(1)} g）`, delta: -8 }); score -= 8; }
+  const tdnz = td.nz || 0;
+  if (tdnz > 2.0) {
+    const p = Math.min(10, (tdnz - 2.0) * 10);
+    items.push({ label: `接地过载 ${tdnz.toFixed(1)} g`, delta: -Math.round(p) });
+    score -= p;
+  }
 
   score = Math.max(0, Math.round(score));
   const grade = score >= 90 ? '优秀' : score >= 75 ? '良好' : score >= 60 ? '合格' : '需加强';

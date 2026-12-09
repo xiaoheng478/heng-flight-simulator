@@ -201,5 +201,47 @@ console.log('[8] 风对地速轨迹的影响');
   check('西风使地面轨迹向东漂移', cross > calm + 30, `cross=${cross.toFixed(0)} calm=${calm.toFixed(0)}`);
 }
 
+
+// ---------- 9. A320 机型：独立参数与起飞性能 ----------
+console.log('[9] Airbus A320-200 起飞性能');
+{
+  const r = autoFly('a320', 'klax');
+  const st = r.st;
+  check('A320 成功离地且未坠毁', st.stats.wasAirborne && !st.crashed, st.crashReason);
+  check('A320 起飞滑跑 < 3200 m', r.liftoffDist > 0 && r.liftoffDist < 3200, `${r.liftoffDist.toFixed(0)} m`);
+  check('A320 完成完整飞行并停稳', r.done === true && !!st.stats.touchdown,
+    st.stats.touchdown ? `td sink=${st.stats.touchdown.sinkMs.toFixed(2)}` : '无接地');
+  const ac = getAircraft('a320');
+  check('A320 参数独立于 B738（MTOW/推力/翼面积不同）',
+    ac.mtowKg !== getAircraft('b738').mtowKg && ac.maxThrustN !== getAircraft('b738').maxThrustN &&
+    ac.wingAreaM2 !== getAircraft('b738').wingAreaM2, `${ac.mtowKg}/${ac.maxThrustN}/${ac.wingAreaM2}`);
+  check('A320 襟翼为 CONF 档位（非角度）', ac.flapMode === 'conf' && ac.flapSteps.length === 5);
+}
+
+// ---------- 10. 过载与迎角告警 ----------
+console.log('[10] 过载（法向加速度）与迎角告警');
+{
+  const st = mkFlight('c172', 'zggg', 0, 20);
+  const ctl = ctl0(); startEngine(st.eng); st.parkBrake = false; ctl.throttle = 1;
+  run(st, ctl, 12);                       // 加速到抬轮速度
+  let maxNz = 0;
+  run(st, ctl, 6, (s, c) => {
+    c.elevator = 1;                        // 猛拉杆 → 大过载
+    if (s.derived.loadFactor > maxNz) maxNz = s.derived.loadFactor;
+  });
+  check('拉升时机身产生 > 1.5 g 的法向过载', maxNz > 1.5, `max nz=${maxNz.toFixed(2)}`);
+  check('记录到最大过载', st.stats.maxLoadFactor > 1.5, `${st.stats.maxLoadFactor.toFixed(2)} g`);
+  const st2 = mkFlight('c172', 'zggg');
+  const ctl2 = ctl0(); startEngine(st2.eng); st2.parkBrake = false; ctl2.throttle = 0.35;
+  let sawHigh = false, sawStall = false;
+  run(st2, ctl2, 40, (s, c) => {
+    if (s.pitch < 26) c.elevator = 0.85;   // 低速大迎角
+    if (s.derived.alphaHigh) sawHigh = true;
+    if (s.derived.stalled) sawStall = true;
+  });
+  check('低速大迎角时出现「迎角偏大」告警', sawHigh, `alpha=${st2.derived.alphaDeg.toFixed(1)}`);
+  check('继续拉杆最终进入失速', sawStall && st2.stats.stallEvents > 0, `stallEvents=${st2.stats.stallEvents}`);
+}
+
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
