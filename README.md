@@ -20,7 +20,17 @@
 - V2.0 起：竖屏旋转引导 + 全屏横屏、输入系统按 pointerId 隔离并支持失焦/切后台/旋转自动清零、
   飞行辅助三级、调试数据面板（F3）、带版本的设置存档（V1 存档自动迁移）
 
-## V4.1 热修（当前 build 2026-12-09 r16）
+## V5.0（当前 build 2026-12-09 r17）：机体尺寸对账 + 进近灯光
+
+- 新增 `scripts/model_audit.py`：浏览器内真实构建机模 → 归零 rotation、跳过 cockpit 子组与
+  InstancedMesh → 逐顶点求外形包络 → 与真机规格对账（容差 ±0.35 m）。
+  当前结果：A320 35.80×37.57×11.75、B738 35.80×39.50×12.55、C172 11.00×8.41×2.65，左右对称均为 0。
+- 修三处真实尺寸偏差：翼梢小翼不再向外伸（翼展=wingSpanM）、平尾后缘收回尾锥内（机长=lengthM）、
+  垂尾高度按机型参数化（总高≈真机 11.76 / 12.55）。
+- `js/scene/world.js` 新增 ALSF-1 风格进近灯（中线三灯短杠 + 两侧横排 + 入口绿灯 + 末端红灯 +
+  夜间跑道中线灯），4 个 InstancedMesh。
+
+## V4.1 热修（build 2026-12-09 r16）
 
 - 修掉「多云/阴天/雨天/雾 一进飞行就崩」：`scenery/world.js` 云层 InstancedMesh 把 Matrix4 当 Object3D 用，
   传了 `matrix.matrix`（undefined），three.js 内部 `toArray` 直接 TypeError。晴天不进云层分支，所以只在非晴天复现。

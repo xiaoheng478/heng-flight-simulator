@@ -141,9 +141,12 @@ function buildWing(ac, M, side, dims) {
   g.add(wing);
 
   // 翼梢小翼（A320 鲨鳍 / 737 融合式）
+  // 尺寸纪律：翼尖就是翼展最外侧（x = half）。旧版把翼尖再多伸出 wingletX，
+  // 导致实测翼展比 wingSpanM 多 1.0 m（A320 36.8 vs 35.8、B738 36.7 vs 35.8）。
+  // 鲨鳍是"向上翘"而不是"向外伸"，所以只抬 y、不增 x。
   const winglet = mesh(loftWing([
     { x: side * (half - 0.1), le: secs[N].le, te: secs[N].le + tip, y: secs[N].y, t: 0.16 },
-    { x: side * (half + dims.wingletX), le: secs[N].le + 0.5, te: secs[N].le + tip * 0.55, y: secs[N].y + dims.wingletY, t: 0.12 },
+    { x: side * half, le: secs[N].le + 0.5, te: secs[N].le + tip * 0.55, y: secs[N].y + dims.wingletY, t: 0.12 },
   ], 3), M.accent);
   g.add(winglet);
 
@@ -397,12 +400,16 @@ export function buildAircraftModel(ac) {
   group.add(fus.group);
 
   // 垂直尾翼：按高度放样后绕 Z 轴立起来（X 轴 = 高度）
+  // 尺寸纪律：垂尾尖到地面 = 真机总高（A320 11.76 m / B738 12.5 m）。
+  // 旧版固定 7.2 m，实测整机高只有 10.9 / 11.1 m，明显偏矮。
   const tailZ = L / 2;
+  const finTopY = isA ? 8.05 : 8.65;     // 垂尾尖相对机身中线（配合起落架高度≈3.7/3.9 → 总高 11.8 / 12.6）
+  const finScale = finTopY / 7.2;
   const finSecs = [
     { x: 0.0, le: tailZ - 6.6, te: tailZ - 1.2, y: 0, t: 0.55 },
-    { x: 2.2, le: tailZ - 5.9, te: tailZ - 1.35, y: 0, t: 0.42 },
-    { x: 4.4, le: tailZ - 5.1, te: tailZ - 1.5, y: 0, t: 0.30 },
-    { x: 7.2, le: tailZ - 4.5, te: tailZ - 1.75, y: 0, t: 0.16 },
+    { x: 2.2 * finScale, le: tailZ - 5.9, te: tailZ - 1.35, y: 0, t: 0.42 },
+    { x: 4.4 * finScale, le: tailZ - 5.1, te: tailZ - 1.5, y: 0, t: 0.30 },
+    { x: 7.2 * finScale, le: tailZ - 4.5, te: tailZ - 1.75, y: 0, t: 0.16 },
   ];
   const fin = mesh(loftWing(finSecs, 4), M.accent);
   fin.rotation.z = Math.PI / 2;
@@ -415,10 +422,12 @@ export function buildAircraftModel(ac) {
   rudPivot.add(rud); group.add(rudPivot);
 
   // 平尾（左右各一）+ 升降舵
+  // 尺寸纪律：平尾后缘不得越过机身尾端（旧版 te = tailZ+0.5，实测整机长 38.57 / 40.5
+  // 比真机 37.57 / 39.5 各多 1.0 m）。真机平尾后缘略前于尾锥末端。
   const hSecs = [
-    { x: 0, le: tailZ - 3.6, te: tailZ + 0.5, y: 0, t: 0.42 },
-    { x: 2.6, le: tailZ - 4.0, te: tailZ + 0.1, y: 0, t: 0.30 },
-    { x: 5.6, le: tailZ - 4.6, te: tailZ - 0.4, y: 0, t: 0.18 },
+    { x: 0, le: tailZ - 4.1, te: tailZ - 0.15, y: 0, t: 0.42 },
+    { x: 2.6, le: tailZ - 4.35, te: tailZ - 0.35, y: 0, t: 0.30 },
+    { x: 5.6, le: tailZ - 4.8, te: tailZ - 0.85, y: 0, t: 0.18 },
   ];
   for (const sgn of [-1, 1]) {
     const hs = mesh(loftWing(hSecs.map(v => ({ ...v, x: sgn * v.x })), 4), M.wing);
@@ -428,9 +437,9 @@ export function buildAircraftModel(ac) {
   const elevs = [];
   for (const sgn of [-1, 1]) {
     const piv = new THREE.Group();
-    piv.position.set(sgn * 3.6, 0.0, tailZ + 0.1);
+    piv.position.set(sgn * 3.6, 0.0, tailZ - 1.0);
     const e = mesh(new THREE.BoxGeometry(2.4, 0.1, 1.0), M.wing);
-    e.position.set(sgn * 1.2, 0, 0.4);
+    e.position.set(sgn * 1.2, 0, 0.45);
     piv.add(e); group.add(piv); elevs.push(piv);
   }
 

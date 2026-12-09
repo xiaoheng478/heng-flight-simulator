@@ -113,6 +113,57 @@ for (let i = 0; i < 4; i++) {
   papi.position.set(-W / 2 - 12 - i * 4, 0.5, -180);
   group.add(papi);
 }
+// ---------- 进近灯光系统（ALSF-1 风格，放在跑道入口之前的 +z 一侧） ----------
+// 参考真机照片：进近灯是一排排横向灯杠（barrette）+ 两侧横排，夜里最醒目。
+// 全部合成 4 个 InstancedMesh（进近灯杠 / 入口绿灯 / 末端红灯 / 中线灯），
+// 4 次 draw call 换掉过去"光秃秃一片草地"的观感。
+{
+  const night = timeId === 'night';
+  const appMat = new THREE.MeshBasicMaterial({ color: night ? 0xfff3c8 : 0xcfcb9a });
+  const barGeo = new THREE.BoxGeometry(1, 0.22, 1);
+  const d3 = new THREE.Object3D();
+  // 1) 进近灯杠：中线每 30 m 一根（3 灯 2.4 m 间距），到 900 m 为止；150 m 起两侧加横排
+  const bars = [];
+  for (let dpt = 30; dpt <= 900; dpt += 30) {
+    for (const s of [-1.6, 0, 1.6]) bars.push([s * 2.4, 0.9, dpt, 2.4, 0.6]);
+    if (dpt >= 150 && (dpt - 150) % 60 === 0) {
+      for (const s of [-1, 1]) bars.push([s * 27, 0.9, dpt, 9, 0.6]);   // 两侧横排灯
+    }
+  }
+  const appro = new THREE.InstancedMesh(barGeo, appMat, bars.length);
+  appro.userData.i = 0;
+  bars.forEach(([x, y, z, sx, sz]) => { d3.position.set(x, y, z); d3.scale.set(sx, 1, sz); d3.updateMatrix(); appro.setMatrixAt(appro.userData.i++, d3.matrix); });
+  appro.instanceMatrix.needsUpdate = true;
+  group.add(appro);
+
+  // 2) 跑道入口灯（一排绿色）+ 末端灯（一排红色）
+  const thrGeo = new THREE.BoxGeometry(1.1, 0.45, 1);
+  const nThr = Math.floor(W / 9);
+  const thr = new THREE.InstancedMesh(thrGeo, new THREE.MeshBasicMaterial({ color: 0x2fe07a }), nThr);
+  const end = new THREE.InstancedMesh(thrGeo, new THREE.MeshBasicMaterial({ color: 0xff3b30 }), nThr);
+  for (let i = 0; i < nThr; i++) {
+    const x = -W / 2 + 4 + i * 9;
+    d3.position.set(x, 0.35, 0.6); d3.scale.set(1, 1, 1); d3.rotation.set(0, Math.PI / 2, 0); d3.updateMatrix();
+    thr.setMatrixAt(i, d3.matrix);
+    d3.position.set(x, 0.35, -L - 0.6); d3.updateMatrix();
+    end.setMatrixAt(i, d3.matrix);
+  }
+  thr.instanceMatrix.needsUpdate = true; end.instanceMatrix.needsUpdate = true;
+  group.add(thr); group.add(end);
+
+  // 3) 跑道中线灯（夜间 30 m 一根，白天不着灯）
+  if (night) {
+    const nCl = Math.floor(L / 30);
+    const cl = new THREE.InstancedMesh(new THREE.BoxGeometry(1.0, 0.12, 5), new THREE.MeshBasicMaterial({ color: 0xfff6d5 }), nCl);
+    for (let i = 0; i < nCl; i++) {
+      d3.position.set(0, 0.3, -15 - i * 30); d3.scale.set(1, 1, 1); d3.rotation.set(0, 0, 0); d3.updateMatrix();
+      cl.setMatrixAt(i, d3.matrix);
+    }
+    cl.instanceMatrix.needsUpdate = true;
+    group.add(cl);
+  }
+}
+
 // 风向袋
 const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 7), new THREE.MeshStandardMaterial({ color: 0xcccccc }));
 pole.position.set(70, 3.5, -260); group.add(pole);
