@@ -39,7 +39,7 @@
       <div class="logo-mark big">✈</div>
       <h1>HENG FLIGHT SIMULATOR</h1>
       <p class="subtitle">珩の全球飞行模拟器</p>
-      <p class="version">版本 HFS V5.0 · build 2026-12-09 r17</p>
+      <p class="version">版本 HFS V5.1 · build 2026-12-09 r18</p>
     </header>
     <nav class="menu-grid">
       <button class="btn primary big-btn" id="btnQuick">▶ 快速开始</button>
@@ -65,6 +65,9 @@
       <h3>巡航高度</h3><div id="selCruise" class="card-row"></div>
       <h3>天气</h3><div id="selWeather" class="card-row"></div>
       <h3>时间</h3><div id="selTime" class="card-row"></div>
+      <h3>起始阶段（从哪一步开始飞）</h3><div id="selPhase" class="card-row"></div>
+      <h3>故障设置</h3><div id="selFail" class="card-row"></div>
+      <h3>故障难度</h3><div id="selFailLv" class="card-row"></div>
       <div class="slider-row">
         <label>风向（来向）<span id="windDirVal"></span></label>
         <input type="range" id="windDir" min="0" max="359" value="23">
@@ -185,27 +188,93 @@
         <div class="thr-label">油门</div>
         <div id="thrTrack"><div id="thrFill"></div><div id="thrThumb"></div></div>
       </div>
-      <div id="sysBtns">
-        <button class="tbtn" id="btnEngine">启动<br>发动机</button>
-        <button class="tbtn" id="btnFlap">襟翼<br><span id="flapState">0°</span></button>
-        <button class="tbtn" id="btnGear">起落架<br><span id="gearState">DOWN</span></button>
-        <button class="tbtn" id="btnBrake">刹车</button>
-        <button class="tbtn" id="btnCam">视角</button>
-        <button class="tbtn" id="btnPause">⏸</button>
+
+      <!-- V5.1：RFS 风格 —— 右侧只放 5 个主按钮，功能全部收进抽屉，主视野干净 -->
+      <div id="mainBtns">
+        <button class="mbtn" id="mSys">系统</button>
+        <button class="mbtn" id="mAp">自动</button>
+        <button class="mbtn" id="mEng">发动机</button>
+        <button class="mbtn" id="mCam">视角</button>
+        <button class="mbtn" id="mNav">导航</button>
+        <button class="mbtn slim" id="btnPause">⏸</button>
       </div>
-      <div id="apPanel">
-        <button class="tbtn apb" id="apMaster">AP</button>
-        <button class="tbtn apb" id="apHdg">HDG<br><span id="apHdgVal">---</span></button>
-        <button class="tbtn apb" id="apAlt">ALT<br><span id="apAltVal">---</span></button>
-        <button class="tbtn apb" id="apVs">VS<br><span id="apVsVal">0</span></button>
-        <button class="tbtn apb" id="apSpd">SPD<br><span id="apSpdVal">---</span></button>
-        <button class="tbtn apb" id="apLnav">LNAV</button>
-      </div>
-      <div id="extraBtns">
-        <button class="tbtn" id="btnRev">反推</button>
-        <button class="tbtn" id="btnRate">速率<br>1×</button>
-        <button class="tbtn" id="btnFail">发动机<br>故障</button>
-        <button class="tbtn" id="btnBird">鸟击<br>模拟</button>
+
+      <!-- 抽屉：一次只开一组；点同一主按钮或 ✕ 收起 -->
+      <div id="drawer" class="hidden">
+        <div class="drawer-head"><b id="drawerTitle">系统</b><button id="drawerClose">✕</button></div>
+        <div class="drawer-body">
+
+          <div class="dgroup" id="dgSys">
+            <button class="tbtn" id="btnFlap">襟翼<br><span id="flapState">0°</span></button>
+            <button class="tbtn" id="btnGear">起落架<br><span id="gearState">DOWN</span></button>
+            <button class="tbtn" id="btnBrake">刹车<br><span id="brkState">松</span></button>
+            <button class="tbtn" id="btnSpoiler">扰流板<br><span id="spdState">收</span></button>
+            <button class="tbtn" id="btnDoor">舱门<br><span id="doorState">关闭</span></button>
+            <button class="tbtn" id="btnTrim">配平<br><span id="trimState">0</span></button>
+          </div>
+
+          <div class="dgroup" id="dgAp">
+            <button class="tbtn apb" id="apMaster">AP</button>
+            <button class="tbtn apb" id="apSpd">SPD<br><span id="apSpdVal">---</span></button>
+            <button class="tbtn apb" id="apHdg">HDG<br><span id="apHdgVal">---</span></button>
+            <button class="tbtn apb" id="apAlt">ALT<br><span id="apAltVal">---</span></button>
+            <button class="tbtn apb" id="apVs">VS<br><span id="apVsVal">0</span></button>
+            <button class="tbtn apb" id="apLnav">NAV</button>
+            <button class="tbtn apb" id="apApp">APP</button>
+            <button class="tbtn apb" id="apLoc">LOC</button>
+            <button class="tbtn apb" id="apGs">G/S</button>
+            <div class="ap-adj">
+              <span>长按可连续调节</span>
+              <div class="ap-adj-row">
+                <button class="tbtn mini" id="apSpdDn">SPD −</button>
+                <button class="tbtn mini" id="apSpdUp">SPD +</button>
+                <button class="tbtn mini" id="apHdgDn">HDG −</button>
+                <button class="tbtn mini" id="apHdgUp">HDG +</button>
+              </div>
+              <div class="ap-adj-row">
+                <button class="tbtn mini" id="apAltDn">ALT −</button>
+                <button class="tbtn mini" id="apAltUp">ALT +</button>
+                <button class="tbtn mini" id="apVsDn">VS −</button>
+                <button class="tbtn mini" id="apVsUp">VS +</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dgroup" id="dgEng">
+            <button class="tbtn" id="btnEngine">启动<br>发动机</button>
+            <button class="tbtn" id="btnShutdown">关车</button>
+            <button class="tbtn" id="btnRev">反推</button>
+            <button class="tbtn" id="btnFail">发动机<br>故障</button>
+            <button class="tbtn" id="btnBird">鸟击<br>模拟</button>
+            <div class="eng-state" id="engState">N1 —</div>
+          </div>
+
+          <div class="dgroup" id="dgCam">
+            <button class="tbtn" id="camCockpit">驾驶舱</button>
+            <button class="tbtn" id="camChase">外部跟随</button>
+            <button class="tbtn" id="camSide">飞机侧面</button>
+            <button class="tbtn" id="camTail">飞机后方</button>
+            <button class="tbtn" id="camNose">正前方</button>
+            <button class="tbtn" id="camFree">自由观察</button>
+            <div class="cam-look" id="camLook">
+              <button class="tbtn mini" id="lookUp">↑ 上</button>
+              <button class="tbtn mini" id="lookDown">↓ 下</button>
+              <button class="tbtn mini" id="lookLeft">← 左</button>
+              <button class="tbtn mini" id="lookRight">→ 右</button>
+              <button class="tbtn mini" id="lookReset">复位</button>
+              <span class="cam-tip">驾驶舱视角可用手指拖动观察</span>
+            </div>
+          </div>
+
+          <div class="dgroup" id="dgNav">
+            <div id="navDrawer" class="nav-drawer">未设置目的地</div>
+            <div class="nav-row">
+              <button class="tbtn" id="btnHudNav">显示信息条</button>
+              <button class="tbtn" id="btnDebug">调试</button>
+            </div>
+          </div>
+
+        </div>
       </div>
       <button class="btn primary hidden" id="btnFinish">结束飞行并结算</button>
     </div>
@@ -217,6 +286,28 @@
         <button class="btn big-btn" id="btnRestart">重置飞行</button>
         <button class="btn big-btn" id="btnQuitSave">保存记录并退出</button>
         <button class="btn big-btn danger" id="btnQuit">不保存退出</button>
+        <div class="pause-sub">
+          <h4>飞行阶段（随时切换）</h4>
+          <div class="card-row" id="pausePhase">
+            <button class="btn chip" data-p="parked">停机位</button>
+            <button class="btn chip" data-p="taxi">滑行</button>
+            <button class="btn chip" data-p="takeoff">起飞</button>
+            <button class="btn chip" data-p="climb">爬升</button>
+          </div>
+          <div class="card-row" id="pausePhase2">
+            <button class="btn chip" data-p="cruise">巡航</button>
+            <button class="btn chip" data-p="descent">下降</button>
+            <button class="btn chip" data-p="approach">进近</button>
+            <button class="btn chip" data-p="final">最终进近</button>
+            <button class="btn chip" data-p="landing">降落</button>
+          </div>
+          <h4>模拟速率</h4>
+          <div class="card-row" id="pauseRate">
+            <button class="btn chip" data-r="1">1×</button>
+            <button class="btn chip" data-r="2">2×</button>
+            <button class="btn chip" data-r="4">4×</button>
+          </div>
+        </div>
         <div class="pause-sub">
           <h4>实时设置</h4>
           <div class="slider-row"><label>操控灵敏度 <span id="pauseSensVal"></span></label>

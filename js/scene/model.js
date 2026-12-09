@@ -288,10 +288,17 @@ function buildGearRig(ac, M, kind, side, dims) {
     }
   }
   // 舱门（外侧铰链）
-  const door = mesh(new THREE.BoxGeometry(kind === 'nose' ? 0.9 : 1.5, 1.1, 0.05), M.wing);
-  door.position.set(kind === 'nose' ? 0.55 : (side > 0 ? 0.85 : -0.85), 0.1, 0);
+  // V5.1 尺寸纪律：旧版主舱门 1.5×1.1 太大，贴在机腹下缘像一块永远开着的货舱门
+  // （用户反馈"选完飞机舱门一直开着"就是这个）。真机 A320/737 主起落架舱门是
+  // 窄长薄板，宽度约 0.55 m，所以这里按 1.4×0.5（主）/ 0.62×0.5（前）收薄，
+  // 并贴到机身腹部内缘 y = 0.02。
+  const doorW = kind === 'nose' ? 0.62 : 1.4;
+  const doorH = 0.5;
+  const doorX = kind === 'nose' ? 0.4 : (side > 0 ? 0.78 : -0.78);
+  const door = mesh(new THREE.BoxGeometry(doorW, doorH, 0.045), M.wing);
+  door.position.set(doorX, 0.02, 0);
   const doorPivot = new THREE.Group();
-  doorPivot.position.set(kind === 'nose' ? 0.55 : (side > 0 ? 0.85 : -0.85), 0.1, 0);
+  doorPivot.position.set(doorX, 0.02, 0);
   door.position.set(0, 0, 0);
   doorPivot.add(door);
   root.add(doorPivot);
@@ -398,6 +405,30 @@ export function buildAircraftModel(ac) {
 
   const fus = buildFuselage(ac, M, dims);
   group.add(fus.group);
+
+  // ---------- 客舱门（L1 左前 + R1 右前） ----------
+  // V5.1：这是任务书第五条的正面回答——选飞机后门必须是关的。
+  // 门板贴机身侧面、pivot 在门前缘，绕 Y 轴向外开 78°，开度由 door.pos(0..1) 驱动。
+  // 默认 rotation.y = 0 即完全关闭并贴合蒙皮，不再"选完就开着"。
+  const doorPivots = [];
+  {
+    const doorZ = -(L / 2) + dims.nose * 0.62;   // 机头后方第一扇门
+    const doorH = 1.52, doorW = 0.82;
+    for (const sgn of [-1, 1]) {
+      const piv = new THREE.Group();
+      piv.position.set(sgn * (dims.radius - 0.02), -0.05, doorZ);
+      const leaf = mesh(new THREE.BoxGeometry(0.045, doorH, doorW), M.wing);
+      leaf.position.set(0, 0, doorW / 2);        // 门前缘在 pivot 上
+      piv.add(leaf);
+      // 门框（细边，开门后能看到轮廓，闭合时不凸出）
+      const frame = mesh(new THREE.BoxGeometry(0.02, doorH + 0.12, doorW + 0.1), M.darkMetal);
+      frame.position.set(sgn * 0.012, 0, doorW / 2);
+      piv.add(frame);
+      group.add(piv);
+      doorPivots.push({ pivot: piv, sign: sgn });
+    }
+  }
+  parts.doorPivots = doorPivots;
 
   // 垂直尾翼：按高度放样后绕 Z 轴立起来（X 轴 = 高度）
   // 尺寸纪律：垂尾尖到地面 = 真机总高（A320 11.76 m / B738 12.5 m）。
@@ -549,6 +580,11 @@ export function animateAircraft(parts, st, d, dtReal) {
     r.pivot.position.y = mech.wheelTuck * 0.9 + compLift;
     r.doorPivot.rotation.x = mech.door * 78 * D2R;
     for (const w of r.wheels) { if (w.userData.spin) w.userData.spin.rotation.x = d.wheelAngle || 0; }
+  }
+  // 客舱门开度（0=关 1=全开；pivot 绕 Y 轴向外 78°）
+  if (parts.doorPivots && parts.doorPivots.length) {
+    const dp = Math.min(1, Math.max(0, d.doorPos || 0));
+    for (const dpp of parts.doorPivots) dpp.pivot.rotation.y = dpp.sign * dp * 78 * D2R;
   }
   // 襟翼（角度随襟翼档位；CONF 档位映射到 0..35°）
   const flapDeg = d.flapDegree != null ? d.flapDegree : 0;

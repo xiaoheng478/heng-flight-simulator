@@ -1,45 +1,128 @@
-// HENG FLIGHT SIMULATOR — 自动驾驶（V4.0）
+// HENG FLIGHT SIMULATOR — 自动驾驶（V5.1：LOC / G/S / APP 进近模式）
 // =====================================================================
-// 基础自动驾驶：航向保持（HDG）、高度保持（ALT）、垂直速度（VS）、速度保持
-// （SPD，油门 PI）、航路导航（LNAV，跟随航班计划航路点）。输出为对操纵量的
-// 覆盖，与真机一致地受舵面作动速率与包线保护约束（在 fdm 内执行）。
-// 空客机型接通时工作于电传法则之上；波音/C172 为同一基础 AP 逻辑（真机为
-// 各自 AFDS/简单 AP，这里统一为基础型，如实标注）。
+// 模式：
+//   AP 主开关       —— 离地即可接通（不再要求某个高度）；地面时只预位不接管
+//   HDG             —— 航向保持
+//   ALT / VS        —— 高度保持 / 垂直速度
+//   SPD             —— 速度保持（自动油门 PI）
+//   NAV (LNAV)      —— 跟随航班计划航路点
+//   LOC / G/S / APP —— 航向道截获 / 下滑道跟踪 / 同时进近
+// 输出只改写操纵量 ctl，真正的姿态变化仍由 fdm 与包线保护产生，因此
+// "AP 接通但飞机不动" 不可能发生——若 fdm 不给舵面权限，飞机就会有反应。
+// 空客机型接通时工作于电传法则之上；波音/C172 用同一基础 AP（真机为各自
+// AFDS/简单 AP，这里统一为基础型，如实标注）。
 // =====================================================================
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const wrapDeg = d => { while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
+const GS_TAN = Math.tan(3 * Math.PI / 180);   // 标准 3° 下滑道
 
 export function createAutopilot() {
   return {
     on: false, hdg: false, alt: false, vs: false, spd: false, lnav: false,
+    app: false, loc: false, gs: false,
     tgtHdgDeg: 0, tgtAltM: 0, tgtVsFpm: 0, tgtSpdKt: 0,
+    armed: false,        // 地面按 AP：预位，离地后自动接管
+    locCaptured: false, gsCaptured: false,
     _thrInt: 0.35,
+  };
+}
+
+/** 跑道中心线横向偏差（米，右正）与距跑道入口距离（米） */
+function runwayGeom(st) {
+  const rwy = st.rwy;
+  if (!rwy) return null;
+  return {
+    hdg: rwy.headingDeg,
+    lateralM: st.pos.x,                 // 出生与滑跑都在跑道本地系，x 即横向偏移
+    distToThrM: Math.max(0, -st.pos.z), // z 向跑道内为负
   };
 }
 
 // 每物理步调用：按接通模式改写 ctl（不直接改飞行状态）
 export function stepAutopilot(ap, st, ctl, dt) {
-  if (!ap || !ap.on || st.onGround || st.crashed) return;
+  if (!ap || !ap.on || st.crashed) return;
+  // 地面只预位不接管：真机 AP 也不能在地面接管俯仰
+  if (st.onGround) { ap.armed = true; return; }
+  ap.armed = false;
   const d = st.derived;
-  if (!d || !Number.isFinite(d.iasKt) || !Number.isFinite(d.vsMs)) return;   // 状态未就绪时不动作
-  if (ap.lnav && st.nav) ap.tgtHdgDeg = st.nav.brgToNext;
+  if (!d || !Number.isFinite(d.iasKt) || !Number.isFinite(d.vsMs)) return;
 
-  if (ap.hdg || ap.lnav) {
-    const err = wrapDeg(ap.tgtHdgDeg - st.heading);
+  // ---- 横向：LOC > LNAV > HDG ----
+  let hdgTgt = null;
+  if (ap.loc || ap.app) {
+    const g = runwayGeom(st);
+    if (g) {
+      // 航向道：横向偏差越大修正越大（限 ±25°），真机为波束比例导引
+      const corr = clamp(-g.lateralM * 0.55, -25, 25);
+      hdgTgt = g.hdg + corr;
+      if (Math.abs(g.lateralM) < 25) ap.locCaptured = true;
+    }
+  }
+  if (hdgTgt === null && ap.lnav && st.nav) {
+    ap.tgtHdgDeg = st.nav.brgToNext;
+    hdgTgt = ap.tgtHdgDeg;
+  }
+  if (hdgTgt === null && ap.hdg) hdgTgt = ap.tgtHdgDeg;
+  if (hdgTgt !== null) {
+    const err = wrapDeg(hdgTgt - st.heading);
     const tgtRoll = clamp(err * 0.9, -25, 25);
     ctl.aileron = clamp((tgtRoll - st.roll) * 0.055 - (st.rollRate || 0) * 0.004, -0.6, 0.6);
   }
-  if (ap.alt || ap.vs) {
-    let vsTgtMs;
+
+  // ---- 纵向：G/S > VS > ALT ----
+  let vsTgtMs = null;
+  if (ap.gs || ap.app) {
+    const g = runwayGeom(st);
+    if (g) {
+      // 下滑道：目标高度 = 距离×tan3°，目标 VS 用地速换算
+      const tgtAltAgl = g.distToThrM * GS_TAN;
+      const errM = tgtAltAgl - st.pos.y;
+      if (Math.abs(errM) < 120) ap.gsCaptured = true;
+      const gsMs = (d.gsKt || 140) * 0.5144;
+      vsTgtMs = clamp(gsMs * GS_TAN + errM * 0.35, -6, 2);
+    }
+  }
+  if (vsTgtMs === null && (ap.alt || ap.vs)) {
     if (ap.vs) vsTgtMs = ap.tgtVsFpm * 0.00508;
     else vsTgtMs = clamp((ap.tgtAltM - (st.ap.elevM + st.pos.y)) * 0.06, -7, 7);
+  }
+  if (vsTgtMs !== null) {
     const tgtPitch = clamp((vsTgtMs - d.vsMs) * 2.0, -9, 15);
     ctl.elevator = clamp((tgtPitch - st.pitch) * 0.16, -0.7, 0.7);
   }
+
+  // ---- 速度：自动油门 ----
   if (ap.spd) {
     const errKt = ap.tgtSpdKt - d.iasKt;
     ap._thrInt = clamp(ap._thrInt + errKt * 0.00005 * (dt * 60), 0, 0.95);
     ctl.throttle = clamp(ap._thrInt + errKt * 0.006, 0, 1);
+  } else if (ap.app || ap.gs) {
+    // 进近未接自动油门时，保持一个保守的慢车偏上推力，避免掉速失速
+    if (ctl.throttle < 0.25) ctl.throttle = 0.25;
   }
+}
+
+/** 断开全部模式（人工大操纵、落地、关车时调用） */
+export function disconnectAutopilot(ap) {
+  if (!ap) return;
+  ap.on = false; ap.hdg = ap.alt = ap.vs = ap.spd = ap.lnav = false;
+  ap.app = ap.loc = ap.gs = false;
+  ap.locCaptured = ap.gsCaptured = false;
+  ap.armed = false;
+}
+
+/** 一行文字摘要（HUD / 抽屉共用） */
+export function apSummary(ap) {
+  if (!ap) return '';
+  if (!ap.on) return ap.armed ? 'AP 预位（离地接管）' : '';
+  const p = [];
+  if (ap.app) p.push('APP');
+  else { if (ap.loc) p.push('LOC'); if (ap.gs) p.push('G/S'); }
+  if (ap.lnav) p.push('NAV');
+  if (ap.hdg) p.push(`HDG ${String(Math.round(ap.tgtHdgDeg) % 360).padStart(3, '0')}`);
+  if (ap.alt) p.push(`ALT ${Math.round(ap.tgtAltM * 3.28084)}`);
+  if (ap.vs) p.push(`VS ${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm}`);
+  if (ap.spd) p.push(`SPD ${ap.tgtSpdKt}`);
+  return p.join(' ');
 }

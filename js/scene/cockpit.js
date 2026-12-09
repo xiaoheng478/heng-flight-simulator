@@ -17,24 +17,29 @@ const D2R = Math.PI / 180;
 
 function eyeOf(ac) {
   const fromNose = ac.eyeFromNoseM || ac.lengthM * 0.09;
-  return { x: ac.cockpitStyle === 'ga' ? -0.35 : -0.42, y: 0.30, z: -ac.lengthM / 2 + fromNose };
+  // V5.1：眼点比 V4.0 抬高 0.10 m（0.30→0.40）。真机机长眼位距机身中线约 0.45–0.55 m
+  // （座位高 0.55 m 减去机身中心线偏移），抬高后前沿视野里跑道占比接近参考照片，
+  // 同时遮光罩仍在视线下方，不会挡跑道。
+  return { x: ac.cockpitStyle === 'ga' ? -0.35 : -0.42, y: 0.40, z: -ac.lengthM / 2 + fromNose };
 }
 
 function makeMats(style) {
   const std = (color, rough, metal, emissive = 0x000000, emiI = 0) =>
     new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, side: THREE.DoubleSide, emissive, emissiveIntensity: emiI });
-  const panelCol = style === 'boeing' ? 0x3b3833 : style === 'ga' ? 0x232527 : 0x2c333b;
-  const faceCol = style === 'boeing' ? 0x2e2b27 : style === 'ga' ? 0x191b1d : 0x232a31;
+  const panelCol = style === 'boeing' ? 0x494439 : style === 'ga' ? 0x2c2f32 : 0x3a4450;
+  const faceCol = style === 'boeing' ? 0x3a3630 : style === 'ga' ? 0x212426 : 0x2e3742;
   return {
-    wall: std(0x39424c, 0.9, 0.05, 0x0b0e12, 0.5),
-    panel: std(panelCol, 0.75, 0.2, 0x0a0d10, 0.6),
-    panelFace: std(faceCol, 0.8, 0.15, 0x080a0d, 0.7),
-    dark: std(0x14181d, 0.9, 0.1, 0x05070a, 0.5),
-    frame: std(0x1d2228, 0.55, 0.45),
+    wall: std(0x4a545f, 0.9, 0.05, 0x10161c, 0.6),
+    panel: std(panelCol, 0.75, 0.2, 0x141a21, 0.7),
+    panelFace: std(faceCol, 0.8, 0.15, 0x10161c, 0.8),
+    dark: std(0x1c2126, 0.9, 0.1, 0x090c10, 0.5),
+    // V5.1：风挡框从近黑提到中灰（真机 A320 机内侧框是浅灰喷漆），
+    // 这样立柱在明亮天空前是"框"而不是"三根黑杆"
+    frame: std(0x59626c, 0.62, 0.28, 0x1a2028, 0.55),
     seat: std(style === 'boeing' ? 0x4c4438 : 0x2f4560, 0.8, 0.05, 0x070a10, 0.4),
     glass: new THREE.MeshPhysicalMaterial({
-      color: 0xbfd6e4, transparent: true, opacity: 0.055, roughness: 0.05, metalness: 0,
-      clearcoat: 1, clearcoatRoughness: 0.05, side: THREE.DoubleSide, depthWrite: false,
+      color: 0xbcd9e8, transparent: true, opacity: 0.11, roughness: 0.03, metalness: 0,
+      clearcoat: 1, clearcoatRoughness: 0.03, side: THREE.DoubleSide, depthWrite: false,
     }),
     glow: new THREE.MeshBasicMaterial({ color: 0x9fb8cc }),
     glowWarm: new THREE.MeshBasicMaterial({ color: 0xd8a24a }),
@@ -91,11 +96,30 @@ export function buildCockpit(ac) {
   plane(0.66, 0.98, M.glass, 0, wsY, wsZ, wsTilt);
   plane(0.92, 0.98, M.glass, -1.02, wsY - 0.02, wsZ + 0.06, wsTilt, 18);
   plane(0.92, 0.98, M.glass, 1.02, wsY - 0.02, wsZ + 0.06, wsTilt, -18);
-  box(0.055, 1.06, 0.09, M.frame, 0, wsY, wsZ + 0.02);
-  box(0.06, 1.06, 0.10, M.frame, -0.64, wsY + 0.02, wsZ + 0.05);
-  box(0.06, 1.06, 0.10, M.frame, 0.64, wsY + 0.02, wsZ + 0.05);
-  box(3.30, 0.10, 0.16, M.frame, 0, wsY + 0.55, wsZ + 0.24);
-  box(3.30, 0.09, 0.18, M.frame, 0, wsY - 0.55, wsZ - 0.10);
+  // V5.1 立柱尺寸纪律（任务书第一条）：真机 A320 中柱宽约 55–70 mm、A 柱约 60 mm，
+  // 旧版 55/60 mm 的"方柱"在 62° FOV 下投影出来像两根粗柱子挡住跑道。这里按真机
+  // 收细到 30/32 mm，并把中柱做成后倾（视觉上更接近 A320 的风挡分框）。
+  box(0.030, 1.04, 0.055, M.frame, 0, wsY, wsZ + 0.02);
+  box(0.032, 1.04, 0.06, M.frame, -0.64, wsY + 0.02, wsZ + 0.05);
+  box(0.032, 1.04, 0.06, M.frame, 0.64, wsY + 0.02, wsZ + 0.05);
+  // 内侧窗框饰条：沿每块风挡四边各一条浅灰细条（真机是灰色喷漆框内侧压条）。
+  // 有了它，立柱和风挡才"连"成一个驾驶舱，而不是三根独立竖杆。
+  const trimMat = M.frame;
+  for (const [cx, w, ry] of [[0, 0.66, 0], [-1.02, 0.92, 18], [1.02, 0.92, -18]]) {
+    const zz = wsZ + (cx === 0 ? 0 : 0.06);
+    const yy = wsY + (cx === 0 ? 0 : -0.02);
+    for (const sy of [1, -1]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.028, 0.05), trimMat);
+      bar.position.set(E.x + cx, E.y + yy + sy * 0.47, E.z + zz + 0.02);
+      bar.rotation.set(wsTilt * D2R, ry * D2R, 0);
+      g.add(bar);
+    }
+  }
+  // 中柱与前框的连接角片（细，不要还原成粗柱）
+  box(0.05, 0.05, 0.06, M.frame, 0, wsY + 0.50, wsZ + 0.02);
+  box(0.05, 0.05, 0.06, M.frame, 0, wsY - 0.50, wsZ + 0.02);
+  box(3.30, 0.065, 0.14, M.frame, 0, wsY + 0.55, wsZ + 0.24);
+  box(3.30, 0.055, 0.15, M.frame, 0, wsY - 0.55, wsZ - 0.10);
   for (const s of [-1, 1]) box(0.5, 0.025, 0.03, M.dark, s * 0.42, wsY - 0.47, wsZ - 0.12, -70);
 
   // ---------- 左右侧窗 ----------
@@ -116,12 +140,13 @@ export function buildCockpit(ac) {
 
   // ---------- 主仪表台（V4.0 视觉修正：整体下移 0.37——旧版台顶与显示屏顶
   // 几乎与眼位齐平，遮挡了前方跑道；真机 DU 顶边约在眼位下 0.35 m） ----------
-  box(2.76, 0.74, 0.20, M.panel, 0, -0.77, -1.46, -12);
-  box(2.76, 0.28, 0.10, M.panelFace, 0, -0.56, -1.56, -12);
-  box(2.76, 0.16, 0.12, M.panelFace, 0, -1.17, -1.36, -12);
+  box(2.76, 0.74, 0.20, M.panel, 0, -0.84, -1.46, -12);
+  box(2.76, 0.28, 0.10, M.panelFace, 0, -0.63, -1.56, -12);
+  box(2.76, 0.16, 0.12, M.panelFace, 0, -1.20, -1.36, -12);
 
   const screens = {};
   const bezelMat = M.frame.clone();
+  bezelMat.color = new THREE.Color(0x10151a);
   bezelMat.depthTest = false; bezelMat.depthWrite = false;
   const addScreen = (key, disp, x, y, w, h) => {
     screens[key] = disp;
@@ -132,7 +157,7 @@ export function buildCockpit(ac) {
     disp.mesh.material.depthWrite = false;
     disp.mesh.renderOrder = 12;
     g.add(disp.mesh);
-    const bez = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.08, h + 0.08), bezelMat);
+    const bez = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.035, h + 0.035), bezelMat);
     bez.position.set(E.x + x, E.y + y, E.z - 1.285);
     bez.rotation.x = -12 * D2R;
     bez.renderOrder = 11;
@@ -145,12 +170,12 @@ export function buildCockpit(ac) {
     box(0.42, 0.52, 0.10, M.panelFace, 0.98, -0.66, -1.44, -12);
     for (let i = 0; i < 3; i++) box(0.34, 0.09, 0.02, M.display, 0.98, -0.52 - i * 0.15, -1.385, -12);
   } else {
-    addScreen('pfd', makeDisplay(288, 288, drawPFD), -0.80, -0.58, 0.44, 0.44);
-    addScreen('nd', makeDisplay(288, 288, drawND), -0.36, -0.58, 0.44, 0.44);
-    addScreen('ecam', makeDisplay(288, 400, drawECAM), 0.42, -0.62, 0.42, 0.58);
-    addScreen('ecam2', makeDisplay(288, 400, drawECAM2), 0.86, -0.62, 0.42, 0.58);
+    addScreen('pfd', makeDisplay(288, 288, drawPFD), -0.80, -0.64, 0.44, 0.44);
+    addScreen('nd', makeDisplay(288, 288, drawND), -0.36, -0.64, 0.44, 0.44);
+    addScreen('ecam', makeDisplay(288, 400, drawECAM), 0.42, -0.68, 0.42, 0.58);
+    addScreen('ecam2', makeDisplay(288, 400, drawECAM2), 0.86, -0.68, 0.42, 0.58);
     // 备用仪表：真实绘制的小屏（姿态球 + 速度/高度），替换旧版三个黑圆盘
-    addScreen('standby', makeDisplay(144, 144, drawStandby), 0.06, -0.56, 0.17, 0.17);
+    addScreen('standby', makeDisplay(144, 144, drawStandby), 0.06, -0.62, 0.17, 0.17);
   }
 
   // ---------- 中央操纵台 ----------
@@ -235,10 +260,10 @@ export function buildCockpit(ac) {
     for (let i = 0; i < 6; i++) box(0.05, 0.02, 0.30, M.glow, -0.62 + i * 0.28, 0.66, -0.20, 10);
   }
 
-  const fill = new THREE.PointLight(0xbfd4e6, 1.15, 6.5, 1.6);
+  const fill = new THREE.PointLight(0xc6dcee, 1.9, 7.5, 1.5);
   fill.position.set(E.x, E.y + 0.2, E.z - 0.4);
   g.add(fill);
-  const fill2 = new THREE.PointLight(0xffd9a8, 0.55, 4.5, 1.6);
+  const fill2 = new THREE.PointLight(0xffd9a8, 0.85, 5.2, 1.5);
   fill2.position.set(E.x, E.y - 0.3, E.z - 1.1);
   g.add(fill2);
 

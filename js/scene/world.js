@@ -66,33 +66,41 @@ function buildAirportInto(group, airport, runway, timeId, qp) {
 // ---------- 跑道 ----------
 const L = runway.lengthM, W = runway.widthM;
 const rtex = runwayTexture(runway.id);
-const rwy = new THREE.Mesh(
-  new THREE.PlaneGeometry(W, L),
-  new THREE.MeshStandardMaterial({ map: rtex, roughness: 0.95 })
-);
+// V5.1：跑道必须稳稳压在草地上沿。旧版 y=0.04 与地面 -0.25 只差 0.29 m，
+// 在 logarithmicDepthBuffer + 地面 polygonOffset 下掠射角会被地面整块盖住
+// （座舱看出去"跑道变成草地"，实测把道面材质改成纯红不设 depthTest 才显形）。
+// 现在：抬高到 0.12 m + 材质加负 polygonOffset（往相机方向拉），双保险。
+const rwyMat = new THREE.MeshStandardMaterial({
+  map: rtex, roughness: 0.95,
+  polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
+});
+const rwy = new THREE.Mesh(new THREE.PlaneGeometry(W, L), rwyMat);
 rwy.rotation.x = -Math.PI / 2; // 画布底部 = 近端入口（原点侧），编号不镜像
-rwy.position.set(0, 0.04, -L / 2);
+rwy.position.set(0, 0.12, -L / 2);
 rwy.receiveShadow = true;
 group.add(rwy);
 // 副跑道（装饰，平行左侧）
 const rwy2 = new THREE.Mesh(
   new THREE.PlaneGeometry(W * 0.9, L * 0.95),
-  new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.95 })
+  new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.95,
+    polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })
 );
 rwy2.rotation.x = -Math.PI / 2;
-rwy2.position.set(-W - 420, 0.015, -L / 2);
+rwy2.position.set(-W - 420, 0.10, -L / 2);
 group.add(rwy2);
 // 滑行道 + 停机坪
-const apronMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 1 });
+const apronMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 1,
+  polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
 const taxi = new THREE.Mesh(new THREE.PlaneGeometry(26, L * 0.7), apronMat);
-taxi.rotation.x = -Math.PI / 2; taxi.position.set(W / 2 + 130, 0.012, -L * 0.35); group.add(taxi);
+taxi.rotation.x = -Math.PI / 2; taxi.position.set(W / 2 + 130, 0.10, -L * 0.35); group.add(taxi);
 const apron = new THREE.Mesh(new THREE.PlaneGeometry(520, 340), apronMat);
-apron.rotation.x = -Math.PI / 2; apron.position.set(W / 2 + 330, 0.012, -700); group.add(apron);
+apron.rotation.x = -Math.PI / 2; apron.position.set(W / 2 + 330, 0.10, -700); group.add(apron);
 const link = new THREE.Mesh(new THREE.PlaneGeometry(130, 24), apronMat);
-link.rotation.x = -Math.PI / 2; link.position.set(W / 2 + 65, 0.012, -500); group.add(link);
+link.rotation.x = -Math.PI / 2; link.position.set(W / 2 + 65, 0.10, -500); group.add(link);
 
 // ---------- 跑道灯光（夜航） ----------
-const lightMat = new THREE.MeshBasicMaterial({ color: timeId === 'night' ? 0xfff6b0 : 0x888866 });
+// V5.1：白天灯也从暗黄改成白（1 km 外进近时跑道灯是识别跑道的最强线索，暗黄在草地上看不见）
+const lightMat = new THREE.MeshBasicMaterial({ color: timeId === 'night' ? 0xfff6b0 : 0xf2f2e4 });
 const lightGeo = new THREE.BoxGeometry(1.2, 0.5, 1.2);
 const nLights = Math.floor(L / 90);
 const lights = new THREE.InstancedMesh(lightGeo, lightMat, nLights * 2);
@@ -100,7 +108,7 @@ const dummy = new THREE.Object3D();
 let li = 0;
 for (let i = 0; i < nLights; i++) {
   for (const s of [-1, 1]) {
-    dummy.position.set(s * (W / 2 + 3), 0.3, -i * 90 - 20);
+    dummy.position.set(s * (W / 2 + 3), 0.42, -i * 90 - 20);
     dummy.updateMatrix();
     lights.setMatrixAt(li++, dummy.matrix);
   }
@@ -110,7 +118,7 @@ group.add(lights);
 for (let i = 0; i < 4; i++) {
   const papi = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 1),
     new THREE.MeshBasicMaterial({ color: i < 2 ? 0xff4444 : 0xffffff }));
-  papi.position.set(-W / 2 - 12 - i * 4, 0.5, -180);
+  papi.position.set(-W / 2 - 12 - i * 4, 0.55, -180);
   group.add(papi);
 }
 // ---------- 进近灯光系统（ALSF-1 风格，放在跑道入口之前的 +z 一侧） ----------
@@ -207,9 +215,9 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     dg.position.set(dest.worldPos.x, dest.relElevM, dest.worldPos.z);
     buildAirportInto(dg, dest.airport, dest.runway, timeId, qp);
     const disc = new THREE.Mesh(new THREE.CircleGeometry(12000, 24),
-      new THREE.MeshLambertMaterial({ color: 0x5d7247, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 }));
+      new THREE.MeshLambertMaterial({ color: 0x5d7247 }));
     disc.rotation.x = -Math.PI / 2;
-    disc.position.y = -0.25;
+    disc.position.y = -1.6;
     dg.add(disc);
     scene.add(dg);
   }
@@ -251,14 +259,13 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     // V4.0 视觉验收修正：低眼位（驾驶舱约 3.6 m）掠射角下，0.1 m 间隔在对数深度下
     // 仍会翻转（A320 座舱看出去跑道被草地吞掉，B738 同代码却正常）——间隔加大到
     // 约 0.29 m 且 offset 因子加倍，掠射角下跑道稳定胜出。
-    polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3,
   });
   let sea = null;
   let landMesh = null; const landBase = { x: 0, z: 0 }; const landTile = { x: 1750, z: 1750 };
   if (airport.terrain !== 'inland') {
     const land = new THREE.Mesh(new THREE.PlaneGeometry(60000, 90000), landMat);
     land.rotation.x = -Math.PI / 2;
-    land.position.set(-20000, -0.25, -45000);
+    land.position.set(-20000, -1.6, -45000);
     land.receiveShadow = true;
     group.add(land);
     landMesh = land; landBase.x = -20000; landBase.z = -45000; landTile.x = 2500; landTile.z = 3750;
@@ -272,7 +279,7 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
   } else {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(42000, 42000), landMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(0, -0.25, -2000);
+    ground.position.set(0, -1.6, -2000);
     ground.receiveShadow = true;
     group.add(ground);
     landMesh = ground; landBase.x = 0; landBase.z = -2000;

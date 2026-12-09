@@ -11,6 +11,7 @@ export function createEngine(aircraft, fuelKg) {
     flameout: false,   // 燃油耗尽停车
     failed: false,     // V4.0：故障模拟（发动机故障/鸟击损伤后置位，转速衰减到 0）
     lowFuelWarned: false,
+    thrustScale: 1,    // V5.1：单发失效等故障的可用推力比例（1 = 全部可用）
   };
 }
 
@@ -41,7 +42,7 @@ export function stepEngine(aircraft, eng, throttle, dt) {
   const out01 = eng.spool * (idleFrac + (1 - idleFrac) * throttle);
   // 推力比例：喷气发动机推力与 N1 非线性（怠速 N1≈22% 时推力仅约 6%），用幂律换算；
   // 活塞机 out01 即功率比例，直接使用。
-  const thrust01 = isJet ? Math.pow(out01, 1.8) : out01;
+  const thrust01 = (isJet ? Math.pow(out01, 1.8) : out01) * (Number.isFinite(eng.thrustScale) ? eng.thrustScale : 1);
   // 燃油消耗：与输出相关（近似幂律），怠速也有基础消耗
   const burnFrac = isJet ? Math.max(eng.spool > 0.05 ? 0.05 : 0, Math.pow(out01, 1.7)) : Math.pow(out01, 1.15);
   const burnKgPerH = running ? aircraft.fuelBurnKgPerHFull * burnFrac : 0;

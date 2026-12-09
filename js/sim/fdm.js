@@ -58,6 +58,8 @@ export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset,
     gearPos: 1, gearTarget: 1,
     flapPos: 0, flapTarget: 0,
     parkBrake: true,
+    spoilerArmed: true,     // V5.1：扰流板预位（落地/刹车自动放出）
+    trim: 0,                // V5.1：俯仰配平 −2..+2（每档 7% 杆量偏置）
     crashed: false, crashReason: '',
     damaged: false,
     gearUpLanding: false,
@@ -336,7 +338,9 @@ function stepOnce(st, ctl, dt) {
   const protOn = law === 'normal';
 
   // 舵面作动：按住不放只按作动器速率偏转，松手回中立，输入量不会累积
-  st.elevPos = slew(st.elevPos || 0, ctl.elevator, dt, Number.isFinite(ac.elevRatePctPerS) ? ac.elevRatePctPerS : 3.2);
+  // V5.1：配平（trim）作为杆量偏置叠加在升降舵指令上，真机就是用手轮把杆位搬走
+  const trimBias = (st.trim || 0) * 0.07;
+  st.elevPos = slew(st.elevPos || 0, clamp((ctl.elevator || 0) + trimBias, -1, 1), dt, Number.isFinite(ac.elevRatePctPerS) ? ac.elevRatePctPerS : 3.2);
   st.ailerPos = slew(st.ailerPos || 0, ctl.aileron, dt, Number.isFinite(ac.ailRatePctPerS) ? ac.ailRatePctPerS : 4.4);
   st.rudPos = slew(st.rudPos || 0, ctl.rudder, dt, Number.isFinite(ac.rudRatePctPerS) ? ac.rudRatePctPerS : 3.4);
 
@@ -516,9 +520,13 @@ function stepGround(st, ctl, dt, P) {
   const normalF = Math.max(0, W - lift);
   let aFwd = thrust / m;
   if (P.V > 1) aFwd -= (drag / m) * clamp(fwdSpd / P.V, -1, 1);
+  // V5.1：扰流板预位且在刹车时，额外卸掉一部分升力（真机落地 spoiler 会把
+  // 升力打掉、把重量压到轮子上），并增加气动阻力
+  const spoilerOut = !!(st.spoilerArmed && (ctl.brake || st.parkBrake || st._tdRecent));
   const resist = 0.021 * normalF / m
     + (ctl.brake ? 3.1 * (normalF / W || 0) : 0)
-    + (st.parkBrake ? 5.0 : 0);
+    + (st.parkBrake ? 5.0 : 0)
+    + (spoilerOut ? 0.9 : 0);
   let newFwd = fwdSpd + aFwd * dt;
   if (newFwd > 0) newFwd = Math.max(0, newFwd - resist * dt * (fwdSpd !== 0 || aFwd <= resist ? 1 : 0));
   if (fwdSpd === 0 && aFwd <= resist) newFwd = 0;

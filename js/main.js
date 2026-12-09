@@ -5,7 +5,8 @@ import { AIRPORTS, getAirport } from './data/airports.js';
 import { WEATHER_PRESETS, TIME_PRESETS, getWeather, windVector } from './sim/weather.js';
 import { createFlight, stepFlight, getBasis, isaDensity } from './sim/fdm.js';
 import { buildPlan, localToWorld, haversineKm } from './sim/route.js';
-import { createAutopilot, stepAutopilot } from './sim/autopilot.js';
+import { createAutopilot, stepAutopilot, disconnectAutopilot, apSummary } from './sim/autopilot.js';
+import { createDoor, stepDoor, requestDoor, doorLabel } from './sim/door.js';
 import { takeoffRollM, landingRollM, runwayCheck, vrKtAtWeight } from './sim/perf.js';
 import { startEngine, stopEngine } from './sim/engine.js';
 import { scoreFlight } from './sim/scoring.js';
@@ -27,6 +28,7 @@ const cfg = {
   aircraftId: 'c172', airportId: 'zggg', runwayIdx: 0,
   weatherId: 'clear', timeId: 'day', windDirDeg: 23, fuelFrac: 0.6,
   destId: '', cruiseAltFt: 35000, pax: 120, cargoKg: 1500,   // V4.0 航班模式
+  startPhase: 'parked', failType: 'none', failLevel: 'none',  // V5.1 起始阶段 / 故障
 };
 
 let screen = 'menu';
@@ -99,6 +101,30 @@ function renderCustom() {
   if (!cruiseOpts.includes(cfg.cruiseAltFt)) cfg.cruiseAltFt = cruiseOpts[0];
   cardRow($('selCruise'), cruiseOpts.map(f => ({ t: `${f.toLocaleString()} ft`, s: `约 ${Math.round(f * 0.3048)} m` })),
     i => cruiseOpts[i] === cfg.cruiseAltFt, i => { cfg.cruiseAltFt = cruiseOpts[i]; renderCustom(); });
+
+  // V5.1：起始阶段（任务书第六条）——开始前就能选从停机位到降落的任意阶段
+  const PHASE_OPTS = [
+    ['parked', '停机位'], ['taxi', '滑行'], ['takeoff', '起飞滑跑'], ['climb', '初始爬升'],
+    ['cruise', '巡航'], ['descent', '下降'], ['approach', '进近'], ['final', '最终进近'], ['landing', '降落'],
+  ];
+  cardRow($('selPhase'), PHASE_OPTS.map(([id, n]) => ({
+    t: n,
+    s: id === 'landing' ? '直接进入五边着陆' : id === 'parked' ? '发动机冷车、舱门关闭' : '',
+  })), i => PHASE_OPTS[i][0] === cfg.startPhase, i => { cfg.startPhase = PHASE_OPTS[i][0]; renderCustom(); });
+
+  // V5.1：故障设置（任务书第七条：从开始页选，飞行中不再靠临时按钮）
+  const FAIL_OPTS = [
+    ['none', '无故障'], ['engine', '发动机故障'], ['single', '单发失效'], ['hyd', '液压故障'],
+    ['elec', '电气故障'], ['gear', '起落架故障'], ['flap', '襟翼故障'], ['nav', '导航故障'],
+    ['instr', '仪表故障'], ['press', '失压'], ['smoke', '烟雾/火警'],
+  ];
+  cardRow($('selFail'), FAIL_OPTS.map(([id, n]) => ({
+    t: n,
+    s: id === 'none' ? '' : ['engine', 'single', 'hyd'].includes(id) ? '真实影响推力/舵面' : '影响对应系统或触发警告',
+  })), i => FAIL_OPTS[i][0] === cfg.failType, i => { cfg.failType = FAIL_OPTS[i][0]; renderCustom(); });
+  const FAIL_LV = [['none', '无'], ['light', '轻度'], ['medium', '中度'], ['severe', '严重'], ['random', '随机']];
+  cardRow($('selFailLv'), FAIL_LV.map(([id, n]) => ({ t: n, s: '' })),
+    i => FAIL_LV[i][0] === cfg.failLevel, i => { cfg.failLevel = FAIL_LV[i][0]; renderCustom(); });
 
   $('windDirVal').textContent = `${cfg.windDirDeg}°`;
   const ac = getAircraft(cfg.aircraftId);
@@ -952,12 +978,13 @@ async function startFlight() {
       chasePos: null, lastHud: 0, saved: false, crashTimer: 0,
       toastFlags: {}, timeId: cfg.timeId, wasOnGround: true,
       ap: createAutopilot(), simRate: 1, revOn: false, prevSnap: null,   // V4.0
+      door: createDoor(), look: { yaw: 0, pitch: 0 },                    // V5.1
+      doorHinted: false,
     };
     // 先跑一步物理：确保 derived 完整，加载遮罩消失前不会露出 NaN
     stepFlight(st, { throttle: 0, elevator: 0, aileron: 0, rudder: 0, brake: false }, 1 / 60);
     syncApBtns();
-    $('btnRate').innerHTML = '速率<br>1×';
-    $('btnRev').classList.remove('toggled');
+    if ($('btnRev')) $('btnRev').classList.remove('toggled');
     $('btnFail').classList.remove('toggled');
     $('hudLeft').textContent = '';
     $('hudRight').textContent = '';
@@ -975,7 +1002,11 @@ async function startFlight() {
     if (isPortrait()) showOrientGate();
     setLoad(100, '准备就绪');
     setTimeout(() => $('loading').classList.add('hidden'), 250);
-    toast('点「启动发动机」开始 · 点一下「刹车」松开驻车刹车', 4200);
+    // V5.1：故障与起始阶段（开始页选的，真正作用到系统上）
+    const failNotes = applyFailures(st);
+    if (failNotes.length) setTimeout(() => toast('⚠ ' + failNotes.join('；'), 5200), 700);
+    if (cfg.startPhase && cfg.startPhase !== 'parked') jumpToPhase(cfg.startPhase);
+    else toast('停机位：舱门已关闭、发动机已关车 · 点「启动发动机」开始', 4600);
     flight.raf = requestAnimationFrame(loop);
   } catch (err) {
     console.error(err);
@@ -997,6 +1028,7 @@ function flightAction(a) {
   const st = flight.st, ac = st.ac;
   if (a === 'gear') {
     if (ac.gearFixed) { toast('C172 为固定起落架，无需收放'); return; }
+    if (flight.st.gearFail) { toast('⚠ 起落架故障：无法收放'); return; }
     // WOW（Weight-on-Wheels）安全锁：地面未离地禁止收起落架
     if (st.onGround && st.gearPos > 0.9) {
       toast('⚠ 地面安全锁（WOW）：飞机尚未离地，起落架不能收起');
@@ -1008,9 +1040,10 @@ function flightAction(a) {
   } else if (a === 'flap') {
     cycleFlap();
   } else if (a === 'camera') {
-    flight.camMode = (flight.camMode + 1) % 5;
+    flight.camMode = (flight.camMode + 1) % 6;
+    flight._camInit = false;
     applyCamVisibility();
-    toast(['驾驶舱视角', '外部追踪视角', '侧面视角', '尾部视角', '自由观察视角'][flight.camMode]);
+    toast(['驾驶舱视角', '外部跟随视角', '飞机侧面视角', '飞机后方视角', '正前方视角', '自由观察视角'][flight.camMode]);
   } else if (a === 'pause') {
     togglePause(true);
   } else if (a === 'engine') {
@@ -1036,8 +1069,115 @@ function applyCamVisibility() {
 // ---- 固定 960×540 设计空间：竖屏时自动旋转 90°，不依赖全屏/系统横屏锁 ----
 const STAGE_W = 960, STAGE_H = 540;
 let stageScale = 1;
+// ===================== V5.1：飞行阶段跳转 =====================
+// 任务书第六条：允许直接进入停机位/滑行/起飞/爬升/巡航/下降/进近/最终进近/降落。
+// 这里的实现是"SNAP"——直接把位置/高度/速度/姿态/构型/发动机设成该阶段的
+// 典型真实值，然后让物理继续跑（不是把飞机瞬间挪到地面了事：空中阶段的
+// 高度、速度、姿态、起落架、襟翼、下滑角都是按该阶段真实参数给的）。
+const PHASE_SETUP = {
+  // kt = 地面滑跑速度（≈地速）；gsKt = 空中地速（高空 TAS 远大于 IAS，必须分开给，
+  // 否则按 IAS 设速度会让飞机一进入巡航就掉高度、被判定为下降阶段）
+  // 位置语义：inRwy = 沿跑道长度的比例（0 入口、1 末端）；distM = 跑道入口外侧的米数（进近方向）
+  parked:  { ground: true,  inRwy: 0.03, kt: 0,   gear: 1, flap: 0,  eng: false, pitch: 0,  thr: 0 },
+  taxi:    { ground: true,  inRwy: 0.05, kt: 12,  gear: 1, flap: 0,  eng: true,  pitch: 0,  thr: 0.22 },
+  takeoff: { ground: true,  inRwy: 0.45, kt: 105, gear: 1, flap: 2,  eng: true,  pitch: 5,  thr: 0.98 },
+  climb:   { ground: false, distM: 1200,  altM: 330,  gsKt: 250, gear: 0, flap: 0,  eng: true, pitch: 12, vs: 6,   thr: 0.96 },
+  cruise:  { ground: false, distM: 26000, altM: null, gsKt: 465, gear: 0, flap: 0,  eng: true, pitch: 2,  vs: 0,   thr: 0.78 },
+  descent: { ground: false, distM: 16000, altM: 2400, gsKt: 400, gear: 0, flap: 0,  eng: true, pitch: -2.5, vs: -6, thr: 0.46 },
+  // 进近/最终进近用"距跑道入口的绝对距离"给位置（distM），高度由 3° 下滑道几何决定，
+  // 这样跑道就在正前方可见范围内（旧版按跑道长度比例算，5 km 外跑道只有几个像素）
+  approach:{ ground: false, distM: 9000, altM: null, gsKt: 185, gear: 1, flap: 15, eng: true, pitch: -3, thr: 0.45, onSlope: 3 },
+  final:   { ground: false, distM: 1500, altM: null, gsKt: 148, gear: 1, flap: 30, eng: true, pitch: -3, thr: 0.38, onSlope: 3 },
+  // 降落：接地后 30% 处（剩余约 2.7 km 用于减速脱离，别把玩家扔在跑道尽头）
+  landing: { ground: true,  inRwy: 0.30, kt: 132, gear: 1, flap: 30, eng: true,  pitch: 0,  thr: 0.15 },
+};
+const PHASE_CN = {
+  parked: '停机位', taxi: '滑行', takeoff: '起飞滑跑', climb: '初始爬升', cruise: '巡航',
+  descent: '下降', approach: '进近', final: '最终进近', landing: '降落',
+};
+
+function jumpToPhase(key) {
+  if (!flight) return;
+  const st = flight.st, ac = st.ac;
+  const S = PHASE_SETUP[key];
+  if (!S) return;
+  const L = st.rwy.lengthM;
+  const KT = 0.5144;
+  // 跑道本地系 z：0 = 入口，-L = 末端，正 z = 入口外侧的进近方向
+  const z = S.distM != null ? S.distM : -L * (S.inRwy || 0);
+  // 高度：巡航用设置值；进近/最终进近用 3° 下滑道上的高度（几何自洽）
+  let y;
+  if (S.onSlope) y = Math.abs(z) * Math.tan(S.onSlope * Math.PI / 180);
+  else if (S.altM != null) y = S.altM;
+  else y = (cfg.cruiseAltFt || 35000) * 0.3048;
+
+  st.pos.x = 0; st.pos.y = S.ground ? 0 : y; st.pos.z = z;
+  st.heading = st.rwy.headingDeg;
+  st.pitch = S.pitch; st.roll = 0; st.pitchRate = 0; st.rollRate = 0; st.yawRate = 0;
+  const vMs = (S.gsKt != null ? S.gsKt : S.kt) * KT;
+  st.vel.x = 0; st.vel.y = S.ground ? 0 : (S.vs || 0); st.vel.z = -vMs;
+  st.onGround = !!S.ground;
+  st.gearTarget = S.gear; st.gearPos = S.gear;
+  st.flapTarget = S.flap; st.flapPos = S.flap;
+  st.parkBrake = !!S.ground && key === 'parked';
+  st.crashed = false; st.damaged = false; st.gearUpLanding = false;
+  // landing 是「刚落地」：wasAirborne 必须为 true，否则 phase.js 会把它判成起飞滑跑
+  st.stats.wasAirborne = !S.ground || key === 'landing';
+  st.stats.takeoffSpeedKt = S.ground ? 0 : (ac.vrKt || 145);
+  st.phase = key === 'landing' ? 'rollout' : key;
+  // 刚接地标记：phase.js 用它把高速地面状态判成"接地滑跑"而不是"起飞滑跑"
+  if (key === 'landing') { st.stats.touchdown = true; st.stats.touchdownAt = st.stats.totalTime; }
+  st._tdHold = 0;
+  if (S.eng && !st.eng.on) { startEngine(st.eng); audio.engineStart(); }
+  if (!S.eng && st.eng.on) { stopEngine(st.eng); }
+  // 客舱门：空中强制关闭；地面保持关闭（玩家自己开）
+  if (flight.door) { flight.door.pos = 0; flight.door.target = 0; }
+  // AP 一律断开，避免跳阶段后与遗留模式打架
+  disconnectAutopilot(flight.ap);
+  // 油门同步（物理下一步就用这个值；必须走 setThrottle，只改 ctl 会被下一帧覆盖）
+  if (input.setThrottle) input.setThrottle(S.thr); else input.ctl.throttle = S.thr;
+  if (input._setThrUI) input._setThrUI(S.thr);
+  // 跑一步物理，让 derived / 悬架 / 接触点立刻自洽（避免跳完第一帧是旧数据）
+  stepFlight(st, { throttle: S.thr, elevator: 0, aileron: 0, rudder: 0, brake: false }, 1 / 60);
+  flight._camInit = false;
+  if (key === 'landing' || key === 'final') {
+    flight.camMode = 0; flight._camInit = false;
+    if (flight.look) { flight.look.yaw = 0; flight.look.pitch = 0; }
+    applyCamVisibility();
+  }
+  syncApBtns(); updateSysBtns();
+  toast(`已切到「${PHASE_CN[key] || key}」：${Math.round(S.gsKt != null ? S.gsKt : S.kt)} kt · ${Math.round(st.pos.y)} m AGL`, 3200);
+}
+
+// 故障实际生效（任务书第七条：故障要真的影响系统，不只是弹字）
+function applyFailures(st) {
+  const t = cfg.failType, lv = cfg.failLevel;
+  st.failures = { type: t === 'none' ? 'none' : t, level: lv === 'none' ? 'none' : lv };
+  if (t === 'none' || lv === 'none') return [];
+  const hard = lv === 'severe' || lv === 'random';
+  const notes = [];
+  if (t === 'engine') { st.eng.failed = true; notes.push('发动机故障：推力衰减，需立即处置'); }
+  else if (t === 'single') { st.eng.thrustScale = hard ? 0.35 : 0.55; notes.push(`单发失效：可用推力约 ${Math.round((st.eng.thrustScale) * 100)}%`); }
+  else if (t === 'hyd') {
+    const k = hard ? 0.4 : 0.6;
+    st.ac = { ...st.ac,
+      elevRatePctPerS: (st.ac.elevRatePctPerS || 3.2) * k,
+      ailRatePctPerS: (st.ac.ailRatePctPerS || 4.4) * k,
+      rudRatePctPerS: (st.ac.rudRatePctPerS || 3.4) * k };
+    notes.push('液压故障：舵面作动速率下降，操纵变迟缓');
+  } else if (t === 'gear') { st.gearFail = true; notes.push('起落架故障：无法收放（保持当前构型）'); }
+  else if (t === 'flap') { st.flapFail = true; notes.push('襟翼故障：襟翼锁定在当前档位'); }
+  else if (t === 'nav') { st.navFail = true; notes.push('导航故障：航路/航点信息不可用'); }
+  else if (t === 'instr') { st.instFail = true; notes.push('仪表故障：部分仪表数据不可信'); }
+  else if (t === 'elec') { st.elecFail = true; notes.push('电气故障：发电机脱网，备用电源供电'); }
+  else if (t === 'press') { st.pressFail = true; notes.push('失压：客舱高度上升，需下降高度'); }
+  else if (t === 'smoke') { st.smokeFail = true; notes.push('烟雾/火警：立即执行应急程序'); }
+  return notes;
+}
+
 function cycleFlap() {
   const st = flight.st, steps = st.ac.flapSteps;
+  if (st.flapFail) { toast('⚠ 襟翼故障：襟翼锁定，无法动作'); return; }
   const cur = steps.indexOf(st.flapTarget);
   const next = (cur + 1) % steps.length;
   st.flapTarget = steps[next];
@@ -1072,6 +1212,11 @@ function renderPauseSettings() {
   if ($('pauseVolVal')) $('pauseVolVal').textContent = Math.round((settings.volume ?? 0.85) * 100) + '%';
   document.querySelectorAll('#pauseQuality .chip').forEach(ch => ch.classList.toggle('sel', ch.dataset.q === settings.quality));
   document.querySelectorAll('#pauseAssist .chip').forEach(ch => ch.classList.toggle('sel', +ch.dataset.a === settings.assist));
+  const rate = flight ? (flight.simRate || 1) : 1;
+  document.querySelectorAll('#pauseRate .chip').forEach(ch => ch.classList.toggle('sel', +ch.dataset.r === rate));
+  if (flight && flight.st && flight.st.failures && flight.st.failures.type !== 'none') {
+    document.querySelectorAll('#pausePhase .chip').forEach(c => c.classList.remove('sel'));
+  }
 }
 function applyQualityLive() {
   const qp = qualityParams(settings.quality);
@@ -1095,9 +1240,86 @@ function bindFlightUI() {
   $('btnEngine').onclick = () => flightAction('engine');
   $('btnFlap').onclick = () => flightAction('flap');
   $('btnGear').onclick = () => flightAction('gear');
-  $('btnCam').onclick = () => flightAction('camera');
+  // ================= V5.1：右侧主按钮 + 抽屉面板（RFS 风格） =================
+  // 设计目标（任务书第三条）：主视野只留 5 个主按钮，功能全部收进抽屉；
+  // 打开抽屉不会暂停飞行；一次只开一组，点同一主按钮或 ✕ 收起。
+  const DRAWERS = { sys: '飞机系统', ap: '自动驾驶', eng: '发动机', cam: '视角', nav: '导航' };
+  const PRIMARY = { sys: 'mSys', ap: 'mAp', eng: 'mEng', cam: 'mCam', nav: 'mNav' };
+  let curDrawer = '';
+  function closeDrawer() {
+    curDrawer = '';
+    $('drawer').classList.add('hidden');
+    $('flight').classList.remove('drawerOpen');
+    Object.values(PRIMARY).forEach(id => { const b = $(id); if (b) b.classList.remove('on'); });
+  }
+  function openDrawer(g) {
+    if (!DRAWERS[g]) return;
+    if (curDrawer === g) { closeDrawer(); return; }     // 再点一次 = 收起
+    curDrawer = g;
+    $('drawer').classList.remove('hidden');
+    $('drawerTitle').textContent = DRAWERS[g];
+    document.querySelectorAll('#drawer .dgroup').forEach(el => el.classList.remove('show'));
+    const grp = $('dg' + g[0].toUpperCase() + g.slice(1));
+    if (grp) grp.classList.add('show');
+    Object.entries(PRIMARY).forEach(([k, id]) => { const b = $(id); if (b) b.classList.toggle('on', k === g); });
+    $('flight').classList.add('drawerOpen');
+    if (g === 'nav') renderNavDrawer();
+    if (g === 'eng') updateEngState();
+    if (g === 'ap') syncApBtns();
+  }
+  $('mSys').onclick = () => openDrawer('sys');
+  $('mAp').onclick = () => openDrawer('ap');
+  $('mEng').onclick = () => openDrawer('eng');
+  $('mCam').onclick = () => openDrawer('cam');
+  $('mNav').onclick = () => openDrawer('nav');
+  $('drawerClose').onclick = closeDrawer;
+  // 供自动化测试与排障直接开抽屉
+  if (window.__HFS) { window.__HFS.openDrawer = openDrawer; window.__HFS.closeDrawer = closeDrawer; }
+
+  $('btnEngine').onclick = () => flightAction('engine');
+  $('btnFlap').onclick = () => flightAction('flap');
+  $('btnGear').onclick = () => flightAction('gear');
   $('btnPause').onclick = () => togglePause(true);
-  // 刹车按钮：点一下切换驻车刹车（不做按住时长/速度门槛，任何时候都能点动）
+
+  // ---- 视角：6 个（驾驶舱 / 跟随 / 侧面 / 后方 / 正前方 / 自由） ----
+  const CAM_NAMES = ['驾驶舱视角', '外部跟随视角', '飞机侧面视角', '飞机后方视角', '正前方视角', '自由观察视角'];
+  function setCam(mode) {
+    if (!flight) return;
+    flight.camMode = mode;
+    flight._camInit = false;
+    if (mode === 0) { flight.look.yaw = 0; flight.look.pitch = 0; }
+    applyCamVisibility();
+    syncCamBtns();
+    if (mode !== 0) toast(CAM_NAMES[mode] || '', 1400);
+  }
+  function syncCamBtns() {
+    if (!flight) return;
+    const map = { camCockpit: 0, camChase: 1, camSide: 2, camTail: 3, camNose: 4, camFree: 5 };
+    Object.entries(map).forEach(([id, m]) => { const b = $(id); if (b) b.classList.toggle('on', flight.camMode === m); });
+  }
+  $('camCockpit').onclick = () => setCam(0);
+  $('camChase').onclick = () => setCam(1);
+  $('camSide').onclick = () => setCam(2);
+  $('camTail').onclick = () => setCam(3);
+  $('camNose').onclick = () => setCam(4);
+  $('camFree').onclick = () => setCam(5);
+  if (window.__HFS) window.__HFS.setCam = setCam;
+
+  // ---- 视线上/下/左/右（驾驶舱内转头，松手不自动回中） ----
+  const LOOK_STEP = 0.22;
+  function nudgeLook(dy, dp) {
+    if (!flight) return;
+    if (flight.camMode !== 0) setCam(0);
+    flight.look.yaw = Math.max(-1.35, Math.min(1.35, flight.look.yaw + dy));
+    flight.look.pitch = Math.max(-0.75, Math.min(0.75, flight.look.pitch + dp));
+  }
+  $('lookUp').onclick = () => nudgeLook(0, LOOK_STEP);
+  $('lookDown').onclick = () => nudgeLook(0, -LOOK_STEP);
+  $('lookLeft').onclick = () => nudgeLook(-LOOK_STEP * 1.6, 0);
+  $('lookRight').onclick = () => nudgeLook(LOOK_STEP * 1.6, 0);
+  $('lookReset').onclick = () => { if (flight) { flight.look.yaw = 0; flight.look.pitch = 0; } };
+
+  // ---- 刹车按钮：点一下切换驻车刹车（不做按住时长/速度门槛，任何时候都能点动） ----
   const bb = $('btnBrake');
   const toggleParkBrake = (e) => {
     if (e) { e.preventDefault(); e.stopPropagation(); }
@@ -1110,59 +1332,49 @@ function bindFlightUI() {
   };
   bb.onclick = toggleParkBrake;
   $('btnFinish').onclick = () => endFlight(true);
-  // ---- V4.0：自动驾驶 / 反推 / 速率 / 故障模拟 ----
-  const apTap = {};
-  const apModeTap = (key, engage, adjust) => {
-    const now = performance.now();
-    const dbl = now - (apTap[key] || 0) < 400;
-    apTap[key] = now;
-    const ap = flight.ap, st = flight.st;
-    if (dbl && ap[key]) { ap[key] = false; return; }       // 双击断开该模式
-    if (!ap[key]) { ap[key] = true; ap.on = true; engage(ap, st); }
-    else adjust(ap, st);
-  };
-  $('apMaster').onclick = () => {
+
+  // ---- 系统组：扰流板 / 舱门 / 配平 ----
+  $('btnSpoiler').onclick = () => {
     if (!flight) return;
-    const ap = flight.ap, st = flight.st;
-    ap.on = !ap.on;
-    if (ap.on && !ap.hdg && !ap.alt && !ap.vs && !ap.spd && !ap.lnav) {
-      ap.hdg = true; ap.tgtHdgDeg = Math.round(st.heading);
-      ap.alt = true; ap.tgtAltM = st.ap.elevM + st.pos.y;
-    }
-    if (st.onGround && ap.on) { ap.on = false; toast('自动驾驶只能在空中接通', 2200); }
-    syncApBtns();
+    const st = flight.st;
+    st.spoilerArmed = !st.spoilerArmed;
+    toast(st.spoilerArmed ? '扰流板已预位：接地/刹车时自动放出' : '扰流板已收上', 1800);
+    updateSysBtns();
   };
-  $('apHdg').onclick = () => flight && apModeTap('hdg',
-    (ap, st) => { ap.tgtHdgDeg = Math.round(st.heading); },
-    (ap) => { ap.tgtHdgDeg = (ap.tgtHdgDeg + 15) % 360; }) || syncApBtns();
-  $('apAlt').onclick = () => flight && apModeTap('alt',
-    (ap, st) => { ap.vs = false; ap.tgtAltM = Math.round((st.ap.elevM + st.pos.y) / 30.48) * 30.48; },
-    (ap) => { ap.tgtAltM = Math.min(12500, ap.tgtAltM + 610); }) || syncApBtns();
-  $('apVs').onclick = () => flight && apModeTap('vs',
-    (ap) => { ap.alt = false; ap.tgtVsFpm = 1000; },
-    (ap) => { ap.tgtVsFpm = ap.tgtVsFpm === 1000 ? 0 : ap.tgtVsFpm === 0 ? -1000 : 1000; }) || syncApBtns();
-  $('apSpd').onclick = () => flight && apModeTap('spd',
-    (ap, st) => { ap.tgtSpdKt = Math.round(st.derived.iasKt / 5) * 5; },
-    (ap, st) => { ap.tgtSpdKt = Math.min(st.ac.vneKt - 15, ap.tgtSpdKt + 10); }) || syncApBtns();
-  $('apLnav').onclick = () => {
+  $('btnDoor').onclick = () => {
     if (!flight) return;
-    if (!flight.st.plan) { toast('无航班计划：在自定义飞行里选择目的地后可用 LNAV', 3200); return; }
-    flight.ap.lnav = !flight.ap.lnav;
-    if (flight.ap.lnav) flight.ap.on = true;
-    syncApBtns();
+    const door = flight.door;
+    const wantOpen = door.target < 0.5;
+    const r = requestDoor(door, wantOpen, flight.st);
+    toast(r.msg || '舱门动作', 2200);
+    updateSysBtns();
+  };
+  $('btnTrim').onclick = () => {
+    if (!flight) return;
+    const st = flight.st;
+    st.trim = ((st.trim || 0) + 1) % 5 - 2;      // -2..+2 五档循环
+    toast(`俯仰配平 ${st.trim > 0 ? '+' : ''}${st.trim}`, 1200);
+    updateSysBtns();
+  };
+
+  // ---- 发动机组：启动 / 关车 / 反推 / 故障 / 鸟击 ----
+  $('btnShutdown').onclick = () => {
+    if (!flight) return;
+    const st = flight.st;
+    if (!st.eng.on) { toast('发动机已处于关车位', 1500); return; }
+    if (!st.onGround) { toast('⚠ 空中不能关车（除非模拟双发失效）', 2200); return; }
+    stopEngine(st.eng); audio.engineStop();
+    disconnectAutopilot(flight.ap);
+    toast('发动机已关车', 1800);
+    updateSysBtns(); syncApBtns();
   };
   $('btnRev').onclick = () => {
     if (!flight) return;
     if (flight.st.ac.engineKind !== 'jet') { toast('活塞机没有反推', 2000); return; }
+    if (!flight.st.onGround) { toast('反推只在地面有效', 1800); return; }
     flight.revOn = !flight.revOn;
     $('btnRev').classList.toggle('toggled', flight.revOn);
     toast(flight.revOn ? '反推已打开（仅地面有效）' : '反推已关闭', 1800);
-  };
-  $('btnRate').onclick = () => {
-    if (!flight) return;
-    flight.simRate = flight.simRate === 1 ? 2 : flight.simRate === 2 ? 4 : 1;
-    $('btnRate').innerHTML = `速率<br>${flight.simRate}×`;
-    toast(`模拟速率 ${flight.simRate}×`, 1500);
   };
   $('btnFail').onclick = () => {
     if (!flight) return;
@@ -1170,6 +1382,7 @@ function bindFlightUI() {
     eng.failed = !eng.failed;
     $('btnFail').classList.toggle('toggled', eng.failed);
     toast(eng.failed ? '⚠ 发动机故障（训练模式）：推力将衰减至零' : '发动机故障已排除', 3200);
+    updateEngState();
   };
   $('btnBird').onclick = () => {
     if (!flight) return;
@@ -1186,6 +1399,145 @@ function bindFlightUI() {
       $('btnFail').classList.add('toggled');
     }, 700);
   };
+
+  // ================= 自动驾驶（V5.1） =================
+  // 铁律：离地即可接通，不设高度门槛；地面按 AP 只预位（真机也不能地面接管俯仰）。
+  const apTap = {};
+  function apEngageDefault(ap, st) {
+    if (ap.hdg || ap.alt || ap.vs || ap.spd || ap.lnav || ap.app || ap.loc || ap.gs) return;
+    ap.hdg = true; ap.tgtHdgDeg = Math.round(st.heading) % 360;
+    ap.alt = true; ap.tgtAltM = st.ap.elevM + st.pos.y;
+    ap.spd = true; ap.tgtSpdKt = Math.max(120, Math.round((st.derived.iasKt || 150) / 5) * 5);
+    ap._thrInt = Math.max(0.3, Math.min(0.95, flight.input.ctl.throttle || 0.5));
+  }
+  $('apMaster').onclick = () => {
+    if (!flight) return;
+    const ap = flight.ap, st = flight.st;
+    if (ap.on) {
+      disconnectAutopilot(ap);
+      toast('自动驾驶已断开', 1800);
+    } else {
+      ap.on = true;
+      ap.armed = !!st.onGround;
+      apEngageDefault(ap, st);
+      toast(st.onGround ? 'AP 已预位：离地后自动接管' : '自动驾驶已接通（HDG+ALT+SPD）', 2400);
+    }
+    syncApBtns();
+  };
+  const apModeTap = (key, engage, adjust) => {
+    if (!flight) return;
+    const now = performance.now();
+    const dbl = now - (apTap[key] || 0) < 400;
+    apTap[key] = now;
+    const ap = flight.ap, st = flight.st;
+    if (dbl && ap[key]) { ap[key] = false; toast(key.toUpperCase() + ' 已断开', 1500); syncApBtns(); return; }
+    if (!ap[key]) {
+      ap[key] = true; ap.on = true; engage(ap, st);
+      toast(key.toUpperCase() + ' 已接通', 1500);
+    } else adjust(ap, st);
+    syncApBtns();
+  };
+  $('apHdg').onclick = () => apModeTap('hdg',
+    (ap, st) => { ap.tgtHdgDeg = Math.round(st.heading) % 360; },
+    (ap) => { ap.tgtHdgDeg = (Math.round(ap.tgtHdgDeg) + 15) % 360; });
+  $('apAlt').onclick = () => apModeTap('alt',
+    (ap, st) => { ap.vs = false; ap.tgtAltM = Math.round((st.ap.elevM + st.pos.y) / 30.48) * 30.48; },
+    (ap) => { ap.tgtAltM = Math.min(12500, ap.tgtAltM + 305); });
+  $('apVs').onclick = () => apModeTap('vs',
+    (ap) => { ap.alt = false; ap.tgtVsFpm = 1000; },
+    (ap) => { ap.tgtVsFpm = ap.tgtVsFpm === 1000 ? 0 : ap.tgtVsFpm === 0 ? -1000 : 1000; });
+  $('apSpd').onclick = () => apModeTap('spd',
+    (ap, st) => { ap.tgtSpdKt = Math.round((st.derived.iasKt || 150) / 5) * 5; },
+    (ap, st) => { ap.tgtSpdKt = Math.min(st.ac.vneKt - 15, ap.tgtSpdKt + 10); });
+  $('apLnav').onclick = () => {
+    if (!flight) return;
+    if (!flight.st.plan) { toast('无航班计划：在自定义飞行里选目的地后才能用 NAV', 3200); return; }
+    const ap = flight.ap;
+    ap.lnav = !ap.lnav;
+    if (ap.lnav) { ap.on = true; toast('NAV 已接通：跟随航路点', 1800); }
+    else toast('NAV 已断开', 1500);
+    syncApBtns();
+  };
+  const apApproach = (key, label) => {
+    if (!flight) return;
+    const ap = flight.ap;
+    ap[key] = !ap[key];
+    if (ap[key]) {
+      ap.on = true;
+      if (key === 'app') { ap.loc = true; ap.gs = true; }
+      toast(`${label} 已预位：对准跑道航向 ${Math.round(flight.st.rwy.headingDeg)}°`, 2600);
+    } else {
+      if (key === 'app') { ap.loc = false; ap.gs = false; }
+      ap.locCaptured = ap.gsCaptured = false;
+      toast(`${label} 已断开`, 1500);
+    }
+    syncApBtns();
+    closeDrawer();
+  };
+  $('apApp').onclick = () => apApproach('app', 'APP 进近');
+  $('apLoc').onclick = () => apApproach('loc', 'LOC 航向道');
+  $('apGs').onclick = () => apApproach('gs', 'G/S 下滑道');
+  // 目标值微调（± 按钮，长按可连点）
+  const adjBind = (id, fn) => { const b = $(id); if (b) b.onclick = () => { if (flight) { fn(flight.ap, flight.st); syncApBtns(); } }; };
+  adjBind('apSpdDn', (ap, st) => { ap.spd = true; ap.on = true; ap.tgtSpdKt = Math.max(80, (ap.tgtSpdKt || 150) - 5); });
+  adjBind('apSpdUp', (ap, st) => { ap.spd = true; ap.on = true; ap.tgtSpdKt = Math.min(st.ac.vneKt - 10, (ap.tgtSpdKt || 150) + 5); });
+  adjBind('apHdgDn', (ap) => { ap.hdg = true; ap.on = true; ap.tgtHdgDeg = (Math.round(ap.tgtHdgDeg) + 355) % 360; });
+  adjBind('apHdgUp', (ap) => { ap.hdg = true; ap.on = true; ap.tgtHdgDeg = (Math.round(ap.tgtHdgDeg) + 5) % 360; });
+  adjBind('apAltDn', (ap) => { ap.alt = true; ap.on = true; ap.vs = false; ap.tgtAltM = Math.max(0, (ap.tgtAltM || 0) - 305); });
+  adjBind('apAltUp', (ap) => { ap.alt = true; ap.on = true; ap.vs = false; ap.tgtAltM = Math.min(12500, (ap.tgtAltM || 0) + 305); });
+  adjBind('apVsDn', (ap) => { ap.vs = true; ap.on = true; ap.alt = false; ap.tgtVsFpm = Math.max(-6000, (ap.tgtVsFpm || 0) - 500); });
+  adjBind('apVsUp', (ap) => { ap.vs = true; ap.on = true; ap.alt = false; ap.tgtVsFpm = Math.min(6000, (ap.tgtVsFpm || 0) + 500); });
+
+  // ---- 导航抽屉 ----
+  $('btnHudNav').onclick = () => {
+    flight.navBarOn = !flight.navBarOn;
+    $('hudNav').classList.toggle('hidden', !flight.navBarOn);
+    toast(flight.navBarOn ? '信息条已显示' : '信息条已隐藏', 1400);
+  };
+  $('btnDebug').onclick = () => {
+    settings.debug = !settings.debug;
+    saveSettings(settings);
+    applyCamVisibility();
+    toast(settings.debug ? '调试面板已开' : '调试面板已关', 1400);
+  };
+
+  // ---- 驾驶舱手指拖动观察（拖动时不触发按钮） ----
+  const glCanvas = $('gl');
+  if (glCanvas) {
+    let dragId = null, lx = 0, ly = 0;
+    glCanvas.addEventListener('pointerdown', (e) => {
+      if (!flight || flight.camMode !== 0) return;
+      dragId = e.pointerId; lx = e.clientX; ly = e.clientY;
+      try { glCanvas.setPointerCapture(e.pointerId); } catch (_) { /* 老内核忽略 */ }
+    });
+    glCanvas.addEventListener('pointermove', (e) => {
+      if (!flight || dragId !== e.pointerId) return;
+      const dx = e.clientX - lx, dy = e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      flight.look.yaw = Math.max(-1.35, Math.min(1.35, flight.look.yaw - dx * 0.0026));
+      flight.look.pitch = Math.max(-0.75, Math.min(0.75, flight.look.pitch + dy * 0.0022));
+    });
+    const up = (e) => { if (dragId === e.pointerId) dragId = null; };
+    glCanvas.addEventListener('pointerup', up);
+    glCanvas.addEventListener('pointercancel', up);
+  }
+
+  // 暂停菜单：飞行阶段切换（任务书第六条）
+  document.querySelectorAll('#pausePhase .chip, #pausePhase2 .chip').forEach(ch => {
+    ch.onclick = () => {
+      const p = ch.dataset.p;
+      togglePause(false);
+      jumpToPhase(p);
+    };
+  });
+  document.querySelectorAll('#pauseRate .chip').forEach(ch => {
+    ch.onclick = () => {
+      if (!flight) return;
+      flight.simRate = +ch.dataset.r || 1;
+      document.querySelectorAll('#pauseRate .chip').forEach(c => c.classList.toggle('sel', c === ch));
+      toast(`模拟速率 ${flight.simRate}×`, 1400);
+    };
+  });
   $('pauseSens').addEventListener('input', (e) => {
     settings.sensitivity = +e.target.value / 100;
     input.sensitivity = settings.sensitivity;
@@ -1261,7 +1613,49 @@ function updateSysBtns() {
   $('flapState').textContent = flapLabel(st.ac, st.flapTarget);
   $('gearState').textContent = st.ac.gearFixed ? '固定' : (st.gearPos > 0.9 ? 'DOWN' : st.gearPos < 0.1 ? 'UP' : '···');
   $('btnBrake').classList.toggle('on', st.parkBrake);
-  $('btnBrake').innerHTML = st.parkBrake ? '刹车<br>(驻车)' : '刹车';
+  const brk = $('brkState');
+  if (brk) brk.textContent = st.parkBrake ? '驻车' : '松';
+  // V5.1：扰流板 / 舱门 / 配平 / 发动机状态回显
+  const sp = $('spdState');
+  if (sp) sp.textContent = st.spoilerArmed ? '预位' : '收';
+  if ($('btnSpoiler')) $('btnSpoiler').classList.toggle('on', !!st.spoilerArmed);
+  const dr = $('doorState');
+  if (dr) dr.textContent = doorLabel(flight.door);
+  if ($('btnDoor')) $('btnDoor').classList.toggle('on', !!flight.door && flight.door.target > 0.5);
+  const tr = $('trimState');
+  if (tr) tr.textContent = `${(st.trim || 0) > 0 ? '+' : ''}${st.trim || 0}`;
+  updateEngState();
+}
+function updateEngState() {
+  if (!flight) return;
+  const st = flight.st, el = $('engState');
+  if (!el) return;
+  const d = st.derived || {};
+  const n1 = d.n1 != null ? Math.round(d.n1) : 0;
+  const fuel = Math.round(st.eng.fuelKg);
+  el.innerHTML = `N1 ${n1}% · 燃油 ${fuel} kg` +
+    (st.eng.on ? '' : ' · <span style="color:#ffb' + '366">已关车</span>') +
+    (st.eng.failed ? ' · <span style="color:#ff6b5e">故障</span>' : '') +
+    (flight.revOn ? ' · <span style="color:#ffd75e">反推</span>' : '');
+}
+function renderNavDrawer() {
+  const el = $('navDrawer');
+  if (!el) return;
+  if (!flight) { el.textContent = '未开始飞行'; return; }
+  const st = flight.st, nav = st.nav, plan = st.plan;
+  const km = v => (v == null ? '—' : (v > 100 ? Math.round(v) : v.toFixed(1)) + ' km');
+  if (!plan) {
+    el.innerHTML = `当前位置：<b>${st.ap.icao}</b> 跑道 ${st.rwy.id}<br>` +
+      `阶段：<b>${st.phase}</b>　巡航高度：—<br>` +
+      `提示：在「自定义飞行」里选目的地后才有航路、剩余距离和 ETA。`;
+    return;
+  }
+  el.innerHTML =
+    `出发 <b>${plan.origin.icao}</b> → 目的 <b>${plan.destAp ? plan.destAp.icao : plan.dest}</b><br>` +
+    `当前航点 <b>${nav ? (nav.nextName || '—') : '—'}</b>　下一航点 <b>${nav ? (nav.afterName || '—') : '—'}</b><br>` +
+    `到下一航点 <b>${nav ? km(nav.toNextKm) : '—'}</b>　剩余 <b>${nav ? km(nav.remainKm) : '—'}</b><br>` +
+    `ETA <b>${nav && nav.etaLocal ? nav.etaLocal : '—'}</b>　阶段 <b>${st.phase}</b><br>` +
+    `巡航高度 <b>${Math.round((plan.cruiseAltFt || 0)).toLocaleString()} ft</b>　计划耗油 <b>${Math.round(plan.fuel.fuelKg || 0)} kg</b>`;
 }
 
 let toastTimer = 0;
@@ -1306,8 +1700,11 @@ function loop(ts) {
   if (!flight.paused && !flight.over) {
     const ctl = flight.input.update(dtReal);
     // V4.0 自动驾驶：飞行员大幅操纵立即断开 AP（真机式人工优先）
-    if (flight.ap && flight.ap.on && (Math.abs(ctl.elevator) > 0.35 || Math.abs(ctl.aileron) > 0.35)) {
-      flight.ap.on = false;
+    // V5.1：人工大操纵才断开（阈值 0.55）。旧值 0.35 在手机上手指轻碰就会把 AP
+    // 踢掉，这是玩家反馈"AP 按下去就没了"的根因之一。
+    if (flight.ap && flight.ap.on && !flight.st.onGround &&
+        (Math.abs(ctl.elevator) > 0.55 || Math.abs(ctl.aileron) > 0.55)) {
+      disconnectAutopilot(flight.ap);
       toast('自动驾驶已断开（人工操纵优先）', 2200);
       syncApBtns();
     }
@@ -1335,6 +1732,10 @@ function loop(ts) {
     } else { st._brakeHintAt = 0; if (!st.parkBrake) st._brakeHinted = false; }
   }
   const d = st.derived;
+  // V5.1：客舱门状态机（与物理帧率解耦，用真实帧间隔推进）
+  // 舱门是动画不是物理：用真实帧间隔（上限 0.5 s），低帧率设备也能按时开完
+  if (flight.door) stepDoor(flight.door, st, Math.min(0.5, rawDt));
+  d.doorPos = flight.door ? flight.door.pos : 0;
   // 视觉量：襟翼角度（CONF 档位映射到角度）、减速板、起落架机械
   // CONF 机型：按襟翼实际位置（档位浮点值）在角度表里线性插值，
   // 收放过程中翼面平滑转动，而不是跳到下一档角度（V3.0 修复）
@@ -1346,8 +1747,9 @@ function loop(ts) {
   } else {
     d.flapDegree = d.flapDeg || 0;
   }
-  d.speedbrake = !!(st.onGround && ((flight.input.ctl.brake || flight.input.brakeTouch) ||
-    (st.stats.touchdown && (st.stats.totalTime - (st.stats.touchdownAt || 0)) < 3)));
+  const tdRecent = !!(st.stats.touchdown && (st.stats.totalTime - (st.stats.touchdownAt || 0)) < 3);
+  st._tdRecent = tdRecent;
+  d.speedbrake = !!(st.onGround && (flight.input.ctl.brake || flight.input.brakeTouch || st.parkBrake || tdRecent) && (st.spoilerArmed !== false));
   // V4.0 渲染插值：物理 60 Hz 与显示刷新率（90/120 Hz）解耦，姿态/位置在
   // 相邻两个物理状态间平滑过渡，消除高刷屏上的阶梯感（抽搐来源之一）。
   const snap = flight.prevSnap;
@@ -1406,7 +1808,17 @@ function loop(ts) {
     const ez = acPos.z + r.z * eye.x + u.z * eye.y - f.z * eye.z;
     wantPos.set(ex, ey, ez);
     // 视线：机头方向略下压（V4.0 加大下压角，地面时能看到前方跑道）
-    wantLook.set(ex + f.x * 40 - u.x * 4.8, ey + f.y * 40 - u.y * 4.8, ez + f.z * 40 - u.z * 4.8);
+    // V5.1：叠加玩家拖动/按钮产生的 look 偏移（绕机体上轴 yaw、绕右翼轴 pitch），
+    // 这样就可以在驾驶舱里自然转头看侧窗与顶板，且松手不回弹。
+    // 下压角 4.8→3.9：地平线略上移，跑道占比更接近参考照片，同时仪表台仍在视野下缘
+    wantLook.set(ex + f.x * 40 - u.x * 3.9, ey + f.y * 40 - u.y * 3.9, ez + f.z * 40 - u.z * 3.9);
+    const lk = flight.look || { yaw: 0, pitch: 0 };
+    if (lk.yaw || lk.pitch) {
+      const dv = new THREE.Vector3(wantLook.x - ex, wantLook.y - ey, wantLook.z - ez);
+      dv.applyAxisAngle(new THREE.Vector3(u.x, u.y, u.z), -lk.yaw);
+      dv.applyAxisAngle(new THREE.Vector3(r.x, r.y, r.z), lk.pitch);
+      wantLook.set(ex + dv.x, ey + dv.y, ez + dv.z);
+    }
     cam.up.set(u.x, u.y, u.z);
     cam.fov = Math.min(72, 62 + Math.abs(st.pitch) * 0.06);
   } else if (flight.camMode === 1) {
@@ -1433,6 +1845,14 @@ function loop(ts) {
     wantLook.set(acPos.x, acPos.y, acPos.z);
     cam.up.set(0, 1, 0);
     cam.fov = 58;
+  } else if (flight.camMode === 4) {
+    // 正前方：从机头前方回看飞机（检查机头轮廓、风挡、起落架放下形态）
+    const dist = st.ac.lengthM * 0.95 + 10;
+    wantPos.set(acPos.x + f.x * dist + u.x * 2.2,
+      Math.max(acPos.y + f.y * dist + u.y * 2.2, 1.6), acPos.z + f.z * dist + u.z * 2.2);
+    wantLook.set(acPos.x, acPos.y + 1.2, acPos.z);
+    cam.up.set(0, 1, 0);
+    cam.fov = 52;
   } else {
     const o = flight.orbit;
     wantPos.set(acPos.x + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
@@ -1669,6 +2089,8 @@ window.__HFS = {
   get audio() { return audio; },
   get renderer() { return renderer; },
   start: () => startFlight(),
+  jumpToPhase: (k) => jumpToPhase(k),
+  applyFailures: (t, lv) => { if (!flight) return []; cfg.failType = t; cfg.failLevel = lv; const n = applyFailures(flight.st); syncApBtns(); return n; },
   end: () => {
     const st = flight && flight.st;
     endFlight(!!(st && st.stats.wasAirborne && st.onGround && st.derived && st.derived.gsKt < 0.5));
@@ -1686,11 +2108,19 @@ function syncApBtns() {
   set('apVs', ap.on && ap.vs);
   set('apSpd', ap.on && ap.spd);
   set('apLnav', ap.on && ap.lnav);
-  const panel = $('apPanel');
-  if (panel) panel.classList.toggle('open', !!ap.on);   // 移动端：AP 接通时展开模式键
+  set('apApp', ap.app);
+  set('apLoc', ap.loc);
+  set('apGs', ap.gs);
+  const panel = $('dgAp');
+  if (panel) panel.classList.toggle('ap-modes-off', !ap.on);
   const t = (id, v) => { const e = $(id); if (e) e.textContent = v; };
-  t('apHdgVal', ap.hdg ? String(Math.round(ap.tgtHdgDeg)).padStart(3, '0') : '---');
+  t('apHdgVal', ap.hdg ? String(Math.round(ap.tgtHdgDeg) % 360).padStart(3, '0') : '---');
   t('apAltVal', ap.alt ? `${Math.round(ap.tgtAltM * 3.28084)}` : '---');
   t('apVsVal', ap.vs ? `${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm}` : '0');
   t('apSpdVal', ap.spd ? `${ap.tgtSpdKt}` : '---');
+  const m = $('apMaster');
+  if (m) {
+    m.classList.toggle('on', ap.on);
+    m.textContent = ap.on ? (ap.armed ? 'AP 预位' : 'AP 接通') : 'AP';
+  }
 }
