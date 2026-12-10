@@ -25,6 +25,8 @@ export function createAutopilot() {
     tgtHdgDeg: 0, tgtAltM: 0, tgtVsFpm: 0, tgtSpdKt: 0,
     armed: false,        // 地面按 AP：预位，离地后自动接管
     locCaptured: false, gsCaptured: false,
+    vnavReleased: false, // A1：VNAV 曾导引并已交还纵向控制
+    disconnectReason: '', // A2：最近一次自动断开原因（如 'STALL'）
     _thrInt: 0.35,
   };
 }
@@ -48,10 +50,18 @@ export function stepAutopilot(ap, st, ctl, dt) {
   ap.armed = false;
   const d = st.derived;
   if (!d || !Number.isFinite(d.iasKt) || !Number.isFinite(d.vsMs)) return;
+  // A2：失速时 AP 立即断开、交还飞行员（真机 AP 在失速警告时同样脱开）。
+  // 人工大操纵断开在 main.js 已有，这里不重复（r24）
+  if (d.stalled) { disconnectAutopilot(ap); ap.disconnectReason = 'STALL'; return; }
+
+  // A7：LOC/G-S 的几何只对出发跑道成立（runwayGeom 按本地系原点跑道算）。
+  // 有飞行计划且已远离出发场（本地系距原点 >20 km）时这组导引是垃圾
+  // 数据：不写目标，回落到 LNAV/HDG/ALT 等其他模式（r24）
+  const farFromField = !!(st.plan && Math.hypot(st.pos.x, st.pos.z) > 20000);
 
   // ---- 横向：LOC > LNAV > HDG ----
   let hdgTgt = null;
-  if (ap.loc || ap.app) {
+  if ((ap.loc || ap.app) && !farFromField) {
     const g = runwayGeom(st);
     if (g) {
       // 航向道：横向偏差越大修正越大（限 ±25°），真机为波束比例导引
@@ -73,15 +83,18 @@ export function stepAutopilot(ap, st, ctl, dt) {
 
   // ---- 纵向：G/S > VS > VNAV > ALT ----
   let vsTgtMs = null;
+  const wasVnavEngaged = !!ap._vnavEngaged;   // 上一步 VNAV 是否在导引（A1 交还判定）
   ap._vnavEngaged = false;
-  if (ap.gs || ap.app) {
+  if ((ap.gs || ap.app) && !farFromField) {
     const g = runwayGeom(st);
     if (g) {
-      // 下滑道：目标高度 = 距离×tan3°，目标 VS 用地速换算
-      const tgtAltAgl = g.distToThrM * GS_TAN;
-      // 误差基准用真实离地高度 AGL（地形之上），与 phase.js 同口径；
-      // st.pos.y 是相对出发机场标高面的高度，目的地标高不同时会系统性偏置（r22 修复 H4）
-      const errM = tgtAltAgl - (st.agl ?? st.pos.y);
+      // 下滑道：目标高度 = 距入口距离×tan3°，是相对跑道标高面的高度，
+      // 误差基准必须用同口径的 st.pos.y（场面相对高度）。r22 曾改用
+      // st.agl（H4），但 agl 是地形相对高度：进近航路下方地形起伏会直接
+      // 污染误差——下方有 200 m 高地形时，在正确下滑道上也会误判低了
+      // 200 m 而指令爬升。r24 更正回 pos.y；agl 只供近地逻辑使用。
+      const tgtAlt = g.distToThrM * GS_TAN;
+      const errM = tgtAlt - st.pos.y;
       if (Math.abs(errM) < 120) ap.gsCaptured = true;
       const gsMs = (d.gsKt || 140) * 0.5144;
       vsTgtMs = clamp(gsMs * GS_TAN + errM * 0.35, -6, 2);
@@ -96,6 +109,12 @@ export function stepAutopilot(ap, st, ctl, dt) {
     if (altFt > st.vnav.targetAltFt + 150) {
       vsTgtMs = clamp(st.vnav.cmdVsFpm, -3000, 0) * 0.00508;
       ap._vnavEngaged = true;
+      ap.vnavReleased = false;
+    } else if (wasVnavEngaged) {
+      // A1：VNAV 交还纵向控制时，若 ALT 接通，把 ALT 目标改设为当前
+      // MSL 高度——否则 ALT 会把飞机爬回 VNAV 接管前的旧巡航目标（r24）
+      if (ap.alt) ap.tgtAltM = st.ap.elevM + st.pos.y;
+      ap.vnavReleased = true;
     }
   }
   if (vsTgtMs === null && ap.alt) {
@@ -112,8 +131,10 @@ export function stepAutopilot(ap, st, ctl, dt) {
     ap._thrInt = clamp(ap._thrInt + errKt * 0.00005 * (dt * 60), 0, 0.95);
     ctl.throttle = clamp(ap._thrInt + errKt * 0.006, 0, 1);
   } else if (ap.app || ap.gs) {
-    // 进近未接自动油门时，保持一个保守的慢车偏上推力，避免掉速失速
-    if (ctl.throttle < 0.25) ctl.throttle = 0.25;
+    // 进近未接自动油门时，保持一个保守的慢车偏上推力，避免掉速失速；
+    // 但只在离地 60 m 以上生效——低空拉平阶段飞行员收油门是正常操作，
+    // AP 不得把油门顶回去（r24 A3）
+    if ((st.agl ?? st.pos.y) > 60 && ctl.throttle < 0.25) ctl.throttle = 0.25;
   }
 }
 
@@ -125,6 +146,8 @@ export function disconnectAutopilot(ap) {
   ap.locCaptured = ap.gsCaptured = false;
   ap.armed = false;
   ap._vnavEngaged = false;
+  ap.vnavReleased = false;
+  ap.disconnectReason = '';
 }
 
 /** 一行文字摘要（HUD / 抽屉共用） */

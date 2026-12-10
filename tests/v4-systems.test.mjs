@@ -6,6 +6,7 @@ import { getAircraft } from '../js/data/aircraft.js';
 import { getAirport, AIRPORTS } from '../js/data/airports.js';
 import { getWeather } from '../js/sim/weather.js';
 import { haversineKm, initialBearingDeg, buildPlan } from '../js/sim/route.js';
+import { terrainHeightAt } from '../js/sim/terrain.js';
 import { qualityParams } from '../js/settings.js';
 import { createAutopilot, stepAutopilot } from '../js/sim/autopilot.js';
 import { createDoor, requestDoor, DOOR_STATE } from '../js/sim/door.js';
@@ -231,6 +232,40 @@ console.log('[9] 画质参数（r23 N4）');
   let threw = false;
   try { qualityParams('high'); qualityParams('medium'); qualityParams('low'); } catch { threw = true; }
   check('无 DOM 环境（Node）调用 qualityParams 不抛错', !threw);
+}
+
+// ---------- 10. r24：目的地标高过渡（F3）/ derived.nav 本帧数据（L3） ----------
+console.log('[10] r24 目的地标高与导航时序（F3/L3）');
+{
+  const la = getAirport('klax'), rj = getAirport('rjtt'), ac = getAircraft('a320');
+  const plan = buildPlan({ depAp: la, depRwy: la.runways[0], destAp: rj, destRwy: rj.runways[0], aircraft: ac, fuelKg: 12000, pax: 100, cargoKg: 1000 });
+  check('F3：KLAX(38 m)→RJTT(6 m) 标高差 = −32 m', plan.destGroundRelM === -32, `${plan.destGroundRelM}`);
+  // 飞机停在目的地地面上：旧实现 Math.max 吞掉负标高差、−6 硬地板还会
+  // 把 pos.y 弹到 −6；新实现 terrainH 应为 −32、agl≈0、pos.y 保持 −32
+  const st = createFlight({ aircraft: ac, airport: la, runway: la.runways[0], fuelKg: 12000, weatherPreset: getWeather('clear'), windDirDeg: 0, plan, pax: 100, cargoKg: 1000 });
+  st.pos.x = plan.destLocal.x; st.pos.z = plan.destLocal.z; st.pos.y = plan.destGroundRelM;
+  for (let i = 0; i < 30; i++) stepFlight(st, ctl0(), DT);
+  check('F3：目的地地面 terrainH ≈ −32（负标高差生效）', Math.abs(st.terrainH - (-32)) < 0.5, `terrainH=${st.terrainH.toFixed(2)}`);
+  check('F3：目的地地面 agl ≈ 0、仍在地面、未坠毁', Math.abs(st.agl) < 0.5 && st.onGround && !st.crashed,
+    `agl=${st.agl.toFixed(2)} onGround=${st.onGround} crashed=${st.crashed}`);
+  check('F3：pos.y 保持 ≈ −32（无 −6 硬地板弹起）', Math.abs(st.pos.y - (-32)) < 1, `posY=${st.pos.y.toFixed(2)}`);
+  // 过渡带中点（距目的地 7500 m，k=0.5）：terrainH 应为原始地形与标高差各半
+  const st2 = createFlight({ aircraft: ac, airport: la, runway: la.runways[0], fuelKg: 12000, weatherPreset: getWeather('clear'), windDirDeg: 0, plan, pax: 100, cargoKg: 1000 });
+  st2.pos.x = plan.destLocal.x + 7500; st2.pos.z = plan.destLocal.z; st2.pos.y = 500; st2.onGround = false;
+  stepFlight(st2, ctl0(), DT);
+  const th = -la.runways[0].headingDeg * Math.PI / 180;
+  const wx2 = st2.pos.x * Math.cos(th) + st2.pos.z * Math.sin(th);
+  const wz2 = st2.pos.z * Math.cos(th) - st2.pos.x * Math.sin(th);
+  const rawT = terrainHeightAt(wx2, wz2);
+  check('F3：7500 m 处 terrainH 为一半混合（线性过渡）',
+    Math.abs(st2.terrainH - (rawT * 0.5 + (-32) * 0.5)) < 0.6, `terrainH=${st2.terrainH.toFixed(2)} raw=${rawT.toFixed(2)}`);
+
+  // L3：stepFlight 先 updateNav 再 updateDerived，首帧 derived.nav 即有数据
+  // （旧顺序首帧 derived.nav 为 null，第二帧才填充）
+  const st3 = mk('a320', 'zggg', { plan, pax: 100, cargoKg: 1000 });
+  stepFlight(st3, ctl0(), DT);
+  check('L3：首帧 derived.nav 已填充（本帧导航数据）', !!st3.derived.nav && st3.derived.nav === st3.nav,
+    `derived.nav=${st3.derived.nav && st3.derived.nav.nextName}`);
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

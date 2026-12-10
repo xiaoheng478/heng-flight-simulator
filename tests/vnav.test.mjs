@@ -133,23 +133,46 @@ console.log('[5] AP VNAV 导引');
   check('目标高度附近 VNAV 交还', ap4._vnavEngaged === false && Math.abs(ctl4.elevator) < 0.05, `${ctl4.elevator}`);
 }
 
-// ---------- 6. 自动驾驶下滑道高度基准（r22 H4：AGL 口径） ----------
-console.log('[6] AP G/S 高度基准');
+// ---------- 6. 自动驾驶下滑道高度基准（r24 H4 回退：场面相对高度 pos.y 口径） ----------
+// r22 曾把 G/S 误差基准改为 st.agl（地形相对），Claude 贴文轮自我更正、
+// 主代理裁定回退：下滑道定义相对跑道标高面，误差必须与 st.pos.y 同口径。
+// 用 agl 时，进近航路下方的地形起伏会直接污染误差。
+console.log('[6] AP G/S 高度基准（r24 回退 pos.y）');
 {
   const ctl0 = () => ({ throttle: 0, elevator: 0, aileron: 0, rudder: 0, brake: false });
-  // 距入口 3000 m → 3° 下滑道目标高度 ≈ 157.2 m。飞机真实离地高度恰在下滑道上
-  //（agl=157.3），但相对出发机场标高面为 307.3（目的地地形高出标高面 150 m）：
-  // 若 AP 误用 pos.y，会以为高出下滑道 150 m 而猛压低头；用 agl 时误差 ≈ 0。
-  const mkGs = () => ({
+  const GS_TAN_T = Math.tan(3 * Math.PI / 180);
+  // 场景 A：距入口 5000 m，飞机恰在正确下滑道上（pos.y = 5000×tan3°），
+  // 但航路下方有 200 m 高地形（agl = pos.y − 200）。pos.y 口径下误差 = 0，
+  // AP 不得指令爬升，且输出必须与无地形（agl = pos.y）时完全一致；
+  // 旧 agl 口径会误判低了 200 m 而指令爬升。
+  const pathRate = 50 * 0.5144 * GS_TAN_T;         // 50 kt 地速沿 3° 下滑道的下降率
+  const mkGsA = (agl) => ({
+    crashed: false, onGround: false, heading: 0, roll: 0, rollRate: 0, pitch: 4 * pathRate,
+    pos: { x: 0, y: 5000 * GS_TAN_T, z: -5000 }, agl,
+    ap: { elevM: 15 }, rwy: { headingDeg: 0 }, nav: null, vnav: null,
+    derived: { iasKt: 50, vsMs: -pathRate, gsKt: 50 },
+  });
+  const apA = createAutopilot(); apA.on = true; apA.gs = true;
+  const ctlA = ctl0(); stepAutopilot(apA, mkGsA(5000 * GS_TAN_T - 200), ctlA, 1 / 60);
+  check('H4 回退：在正确下滑道上（下方地形 200 m）不指令爬升', Math.abs(ctlA.elevator) < 0.02, `elevator=${ctlA.elevator}`);
+  check('H4 回退：pos.y 口径下判定截获', apA.gsCaptured === true);
+  const apA0 = createAutopilot(); apA0.on = true; apA0.gs = true;
+  const ctlA0 = ctl0(); stepAutopilot(apA0, mkGsA(5000 * GS_TAN_T), ctlA0, 1 / 60);
+  check('H4 回退：G/S 输出与地形无关（agl 变化不改变指令）', Math.abs(ctlA.elevator - ctlA0.elevator) < 1e-9,
+    `${ctlA.elevator} vs ${ctlA0.elevator}`);
+  // 场景 B（r22 旧测试场景的重新解读）：相对标高面高出下滑道 150 m
+  //（pos.y=307.3、下滑道 157.2），哪怕 agl 恰为 157.3，也应判高而压低头、
+  // 不判截获——下滑道相对的是跑道标高面，不是脚下地形。
+  const mkGsB = () => ({
     crashed: false, onGround: false, heading: 0, roll: 0, rollRate: 0, pitch: 0,
     pos: { x: 0, y: 307.3, z: -3000 }, agl: 157.3,
     ap: { elevM: 15 }, rwy: { headingDeg: 0 }, nav: null, vnav: null,
     derived: { iasKt: 140, vsMs: 0, gsKt: 140 },
   });
-  const apG = createAutopilot(); apG.on = true; apG.gs = true;
-  const ctlG = ctl0(); stepAutopilot(apG, mkGs(), ctlG, 1 / 60);
-  check('G/S 误差按 AGL 计算：在下滑道上不猛压低头', ctlG.elevator > 0.3, `elevator=${ctlG.elevator}`);
-  check('G/S 在 AGL 口径下判定截获', apG.gsCaptured === true);
+  const apB = createAutopilot(); apB.on = true; apB.gs = true;
+  const ctlB = ctl0(); stepAutopilot(apB, mkGsB(), ctlB, 1 / 60);
+  check('H4 回退：高出下滑道 150 m（场面口径）→ 压低头修正', ctlB.elevator < -0.3, `elevator=${ctlB.elevator}`);
+  check('H4 回退：误差 150 m 不判截获', apB.gsCaptured === false);
 }
 
 // ---------- 7. route r23 修复：N1 真方位 / N8 巡航默认 / N18 越过切换 ----------
@@ -200,6 +223,74 @@ console.log('[7] route r23（N1/N8/N18）');
   check('C172 未传巡航高度 → 9000 ft（planCruiseFt）', planC.cruiseAltFt === 9000, `${planC.cruiseAltFt}`);
   const planJ = buildPlan({ depAp: hk, depRwy: hk.runways[0], destAp: rj, destRwy: rj.runways[0], aircraft: ac, fuelKg: 12000, pax: 150, cargoKg: 2000 });
   check('A320 未传巡航高度 → 35000 ft（planCruiseFt）', planJ.cruiseAltFt === 35000, `${planJ.cruiseAltFt}`);
+}
+
+// ---------- 8. r24 自动驾驶修复：A1 VNAV 交还 / A2 失速断开 / A3 油门门槛 / A7 远离出发场 ----------
+console.log('[8] AP r24（A1/A2/A3/A7）');
+{
+  const ctl0 = () => ({ throttle: 0, elevator: 0, aileron: 0, rudder: 0, brake: false });
+  const mkSt = (altFt, extra = {}) => ({
+    crashed: false, onGround: false, heading: 0, roll: 0, rollRate: 0, pitch: 0,
+    pos: { x: 0, y: altFt / 3.28084 - 15, z: -1000 },
+    ap: { elevM: 15 }, rwy: null, nav: null, vnav: null,
+    derived: { iasKt: 450, vsMs: 0, gsKt: 450 },
+    ...extra,
+  });
+  const vn = { active: true, cmdVsFpm: -2388, targetAltFt: 3000 };
+
+  // A1：VNAV 导引中下降到目标高度带 → 交还时 ALT 目标改设为当前高度，
+  // 否则 ALT 会把飞机爬回 VNAV 接管前的旧巡航目标
+  const ap1 = createAutopilot(); ap1.on = true; ap1.alt = true; ap1.tgtAltM = 37000 / 3.28084;
+  stepAutopilot(ap1, mkSt(37000, { vnav: vn }), ctl0(), 1 / 60);
+  check('A1：VNAV 导引中 _vnavEngaged 置位、未交还', ap1._vnavEngaged === true && ap1.vnavReleased === false);
+  const stLow = mkSt(3100, { vnav: vn });
+  const ctl1 = ctl0(); stepAutopilot(ap1, stLow, ctl1, 1 / 60);
+  check('A1：到目标高度带交还（vnavReleased 置位）', ap1._vnavEngaged === false && ap1.vnavReleased === true);
+  check('A1：交还后 ALT 目标 = 当前 MSL 高度（不爬回旧巡航目标）',
+    Math.abs(ap1.tgtAltM - (stLow.ap.elevM + stLow.pos.y)) < 0.5,
+    `tgtAltM=${ap1.tgtAltM.toFixed(1)} cur=${(stLow.ap.elevM + stLow.pos.y).toFixed(1)}`);
+  check('A1：交还后 ALT 保持当前高度（无俯仰指令）', Math.abs(ctl1.elevator) < 0.05, `${ctl1.elevator}`);
+  const ap1b = createAutopilot(); ap1b.on = true; ap1b.alt = true; ap1b.tgtAltM = 37000 / 3.28084;
+  stepAutopilot(ap1b, mkSt(3100, { vnav: vn }), ctl0(), 1 / 60);
+  check('A1：从未接管过 VNAV 时不改 ALT 目标、不置旗标',
+    ap1b.vnavReleased === false && Math.abs(ap1b.tgtAltM - 37000 / 3.28084) < 0.01);
+
+  // A2：失速时 AP 立即断开并记录原因，断开那一步不写操纵量
+  const ap2 = createAutopilot(); ap2.on = true; ap2.alt = true; ap2.spd = true;
+  const ctl2 = ctl0();
+  stepAutopilot(ap2, mkSt(5000, { derived: { iasKt: 60, vsMs: -2, gsKt: 60, stalled: true } }), ctl2, 1 / 60);
+  check('A2：失速时 AP 断开', ap2.on === false && ap2.alt === false && ap2.spd === false);
+  check('A2：断开原因 = STALL', ap2.disconnectReason === 'STALL', `${ap2.disconnectReason}`);
+  check('A2：断开那一步不写操纵量', ctl2.elevator === 0 && ctl2.aileron === 0 && ctl2.throttle === 0);
+
+  // A3：APP/G-S 油门下限 0.25 只在离地 60 m 以上生效，低空不覆写飞行员油门
+  const mkApp = (agl) => ({
+    crashed: false, onGround: false, heading: 0, roll: 0, rollRate: 0, pitch: 0,
+    pos: { x: 0, y: 157.2, z: -3000 }, agl,
+    ap: { elevM: 15 }, rwy: { headingDeg: 0 }, nav: null, vnav: null, plan: null,
+    derived: { iasKt: 140, vsMs: -3.7, gsKt: 140 },
+  });
+  const ap3a = createAutopilot(); ap3a.on = true; ap3a.app = true;
+  const ctl3a = { ...ctl0(), throttle: 0.1 }; stepAutopilot(ap3a, mkApp(30), ctl3a, 1 / 60);
+  check('A3：低空（AGL 30 m）不覆写飞行员油门', ctl3a.throttle === 0.1, `${ctl3a.throttle}`);
+  const ap3b = createAutopilot(); ap3b.on = true; ap3b.app = true;
+  const ctl3b = { ...ctl0(), throttle: 0.1 }; stepAutopilot(ap3b, mkApp(100), ctl3b, 1 / 60);
+  check('A3：AGL 100 m 时油门下限 0.25 生效', ctl3b.throttle === 0.25, `${ctl3b.throttle}`);
+
+  // A7：有飞行计划且远离出发场（本地系 >20 km）时 LOC/G-S 不写目标
+  const mkFar = (z) => ({
+    crashed: false, onGround: false, heading: 0, roll: 0, rollRate: 0, pitch: 0,
+    pos: { x: 300, y: 157.2, z }, agl: 157.2,
+    ap: { elevM: 15 }, rwy: { headingDeg: 0 }, nav: null, vnav: null, plan: {},
+    derived: { iasKt: 140, vsMs: -3.7, gsKt: 140 },
+  });
+  const ap7a = createAutopilot(); ap7a.on = true; ap7a.app = true;
+  const ctl7a = ctl0(); stepAutopilot(ap7a, mkFar(-25000), ctl7a, 1 / 60);
+  check('A7：距出发场 25 km 时 LOC/G-S 不写操纵量', ctl7a.aileron === 0 && ctl7a.elevator === 0,
+    `ail=${ctl7a.aileron} elev=${ctl7a.elevator}`);
+  const ap7b = createAutopilot(); ap7b.on = true; ap7b.app = true;
+  const ctl7b = ctl0(); stepAutopilot(ap7b, mkFar(-5000), ctl7b, 1 / 60);
+  check('A7：距出发场 5 km 时 LOC 正常修正（对照）', ctl7b.aileron !== 0, `ail=${ctl7b.aileron}`);
 }
 
 console.log(`\nVNAV 测试：${pass} 通过 / ${fail} 失败`);

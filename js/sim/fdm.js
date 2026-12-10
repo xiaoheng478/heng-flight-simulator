@@ -32,8 +32,12 @@ const D2R = Math.PI / 180, R2D = 180 / Math.PI, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 export function isaDensity(altMslM) {
-  const h = clamp(altMslM, 0, 11000);
-  return 1.225 * Math.pow(1 - 2.2558e-5 * h, 4.256);
+  const h = Math.max(0, altMslM);
+  if (h <= 11000) return 1.225 * Math.pow(1 - 2.2558e-5 * h, 4.256);
+  // ISA 平流层（等温层）：密度指数衰减，标高 6341.6 m；11 km 处 ≈0.3639，
+  // 与对流层公式连续。旧实现把高度钳在 11 km，巡航高度（约 11.9 km）的
+  // 密度被高估、推力衰减不足（r24 M2）
+  return 0.3639 * Math.exp(-(h - 11000) / 6341.6);
 }
 
 export function createFlight({ aircraft, airport, runway, fuelKg, weatherPreset, windDirDeg, assist = 1, plan = null, pax = null, cargoKg = null }) {
@@ -135,10 +139,12 @@ function basisFrom(psi, th, ph) {
   const u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
   return { f, r, u };
 }
-// 世界风矢量（x=东，z=南）转到跑道局部系
-function windToLocal(wv, headingDeg) {
+// 世界风矢量（x=东，z=南）转到跑道局部系：必须用 worldToLocal 的旋转
+// （route.js，世界→本地）。旧实现误用 localToWorld 的矩阵，旋转方向反了：
+// 逆风变顺风、侧风镜像（r24 F1）
+export function windToLocal(wv, headingDeg) {
   const h = headingDeg * D2R, c = Math.cos(h), sn = Math.sin(h);
-  return { x: wv.x * c - wv.z * sn, z: wv.x * sn + wv.z * c, speedMs: wv.speedMs, fromDeg: wv.fromDeg };
+  return { x: wv.x * c + wv.z * sn, z: -wv.x * sn + wv.z * c, speedMs: wv.speedMs, fromDeg: wv.fromDeg };
 }
 
 function logEvent(st, text) {
@@ -149,8 +155,10 @@ export function stepFlight(st, ctl, dt) {
   const sub = Math.max(1, Math.ceil(dt / (1 / 120)));
   const h = dt / sub;
   for (let i = 0; i < sub; i++) stepOnce(st, ctl, h);
-  updateDerived(st);
+  // 先更新导航再算 derived，derived.nav 才是本帧数据（r24 L3；updateNav
+  // 读的 derived.gsKt 仍是上一帧值，对 ETA/VNAV 估算无碍）
   if (st.plan) updateNav(st);
+  updateDerived(st);
   // 阶段状态机依赖 derived（地速/升降率），算完再把结果回填到 derived
   updatePhase(st, dt, st.derived);
   st.derived.phase = st.phase;
@@ -160,12 +168,14 @@ export function stepFlight(st, ctl, dt) {
 }
 
 // 将单位矢量 v 朝目标单位矢量 t 旋转至多 maxAng 弧度，返回新单位矢量
-function rotateToward(v, t, maxAng) {
+export function rotateToward(v, t, maxAng) {
   const dot = clamp(v.x * t.x + v.y * t.y + v.z * t.z, -1, 1);
   const ang = Math.acos(dot);
   if (ang < 1e-6 || maxAng <= 0) return { ...v };
   if (maxAng >= ang) return { ...t };
   const s = Math.sin(ang);
+  // 近反向（ang≈π）时 s≈0，slerp 系数爆掉、结果是抵消后的垃圾值（r24 M6）
+  if (s < 1e-6) return { ...v };
   const a = Math.sin(ang - maxAng) / s, b = Math.sin(maxAng) / s;
   return {
     x: v.x * a + t.x * b,
@@ -180,10 +190,16 @@ function updateTerrain(st) {
   const wx = st.pos.x * Math.cos(th) + st.pos.z * Math.sin(th);
   const wz = st.pos.z * Math.cos(th) - st.pos.x * Math.sin(th);
   st.terrainH = terrainHeightAt(wx, wz);
-  // V4.0：目的地机场地面（标高差）——进入目的机场 7 km 范围后地面抬到该机场标高
+  // V4.0：目的地机场地面（标高差）——接近目的地时地面过渡到该机场标高。
+  // r24 F3：旧实现 7 km 内一步硬切且用 Math.max，目的地更低时永远切不过去
+  // （如 KLAX→RJTT 标高差 −32 m 被吞，飞机在目的地浮在标高面上方）；
+  // 改 6–9 km 线性混合且允许负值。
   if (st.plan && st.plan.destLocal) {
     const dd = Math.hypot(st.pos.x - st.plan.destLocal.x, st.pos.z - st.plan.destLocal.z);
-    if (dd < 7000) st.terrainH = Math.max(st.terrainH, st.plan.destGroundRelM);
+    if (dd < 9000) {
+      const k = clamp((9000 - dd) / 3000, 0, 1);
+      st.terrainH = st.terrainH * (1 - k) + st.plan.destGroundRelM * k;
+    }
   }
   st.agl = st.pos.y - st.terrainH;
 }
@@ -463,7 +479,9 @@ function stepOnce(st, ctl, dt) {
       logEvent(st, `${contact.point} 触地擦伤`);
     }
   }
-  if (st.pos.y < -6) st.pos.y = -6;
+  // 高度下限按地形相对：目的地标高低于出发场时 pos.y 合法地为负
+  // （如 RJTT 相对 KLAX 为 −32 m），旧 −6 m 硬地板会把飞机弹离地面（r24 F3）
+  if (st.agl < -50) st.pos.y = st.terrainH - 50;
 
   // --- 起落架机械 / 悬架 / 轮胎滚动（渲染、仪表、音效同源） ---
   const mech = gearMechanism(st.gearPos, 'main');
@@ -611,10 +629,12 @@ function updateDerived(st) {
     gearPos: st.gearPos, flapDeg: st.flapPos,
     gearMech: st.gearMech, gearMechNose: st.gearMechNose || st.gearMech,
     massKg: massKg(st),
-    // 航迹角（对地，含风）：与航向不同即说明被侧风带走，而不是操纵残留
+    // 航迹角（对地，含风）：vel 是跑道本地系，本地方位必须加回跑道航向
+    // 才是真航迹角（与 r23 N1 的 brgToNext 同病，r24 F5）；与航向不同即
+    // 说明被侧风带走，而不是操纵残留
     trackDeg: (Math.hypot(st.vel.x, st.vel.z) < 0.3
       ? st.heading
-      : (Math.atan2(st.vel.x, -st.vel.z) / D2R + 360) % 360),
+      : ((Math.atan2(st.vel.x, -st.vel.z) / D2R + st.rwy.headingDeg) % 360 + 360) % 360),
     driftDeg: (Math.hypot(st.vel.x, st.vel.z) < 0.3
       ? 0
       : (((Math.atan2(st.vel.x, -st.vel.z) / D2R) - (st.heading - st.rwy.headingDeg) + 540) % 360) - 180),

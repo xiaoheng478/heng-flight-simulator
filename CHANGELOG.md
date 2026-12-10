@@ -1,3 +1,61 @@
+## V5.3.3 · 2026-12-10（build 2026-12-10 r24，Claude 贴文轮审查批修）
+
+本版修复 Claude 贴文轮（fdm.js / autopilot.js 全文贴入审查）提出、经主
+代理对着代码逐项查证属实的一批，共 11 项。F1 与 H4 回退为高优先：
+F1 是风矢量旋转方向错误（非正北跑道上逆风变顺风、侧风镜像）；H4 回退
+是更正 r22 的一次误采纳——Claude 本轮自我更正、主代理裁定：下滑道相对
+跑道标高面，r22 把 G/S 基准改用 AGL 是错的。范围外未动：F2 分段坐标
+系（架构级，仅记录）、F8 原点约定（待 model.js 轮）、F4（查证为误报）、
+V1/V2/V4、A4/A6 增益调参、M1/M3/M7/M8、N5、world.js、眼位、VNAV 公式。
+
+1. 【F1・高】`js/sim/fdm.js`：`windToLocal` 旋转方向反了。旧实现用的
+   是 localToWorld 的矩阵（本地→世界）做世界→本地转换，令逆风变顺
+   风、侧风镜像。改为与 `route.js` 的 `worldToLocal` 相同（转置）：
+   x = wx·cos h + wz·sin h；z = −wx·sin h + wz·cos h。函数现导出供测试。
+2. 【H4 回退・高】`js/sim/autopilot.js`：G/S 误差基准由 `st.agl` 改回
+   `st.pos.y`。下滑道（距入口距离×tan3°）相对跑道标高面，pos.y 是同
+   口径的场面相对高度；agl 是地形相对高度，进近航路下方有高地形时
+   （如 200 m）会把误差污染成「低了 200 m」而指令爬升。r22 按 Claude
+   当时建议改用 agl 属误采纳，Claude 本轮读到 terrain/fdm 后自我更
+   正，本版回退并在注释中写明：下滑道用场面相对高度 pos.y，agl 只供
+   近地逻辑使用。
+3. 【F3】`js/sim/fdm.js` `updateTerrain`：目的地标高过渡改 6–9 km 线
+   性混合且允许负值（k = clamp((9000−dd)/3000, 0, 1)，terrainH 按 k
+   在原始地形与 destGroundRelM 间混合）。旧实现 7 km 内一步硬切且用
+   Math.max，目的地更低时永远切不过去（KLAX→RJTT 标高差 −32 m 被
+   吞）。同时删除 `pos.y < −6` 硬地板，改相对地形下限（agl < −50 时
+   pos.y = terrainH − 50），否则飞机在低标高目的地会被弹离地面。
+4. 【F5】`js/sim/fdm.js` `derived.trackDeg`：与 r23 修的 brgToNext 同
+   病——vel 是跑道本地系，本地方位冒充真航迹角。改为加回跑道航向再
+   归一化到 0–360（低速回退 st.heading 不变）。ND 与调试面板的
+   TRK/DRIFT 随之正确。
+5. 【A1】`js/sim/autopilot.js`：VNAV 退出陷阱。VNAV 曾接管、高度降
+   到 targetAltFt+150 以下交还时，若 ALT 接通，把 `ap.tgtAltM` 改设
+   为当前 MSL 高度（elevM + pos.y），避免 ALT 把飞机爬回 VNAV 接管
+   前的旧巡航目标；新增 `ap.vnavReleased` 旗标（VNAV 再接管或断开
+   时清除）。apSummary 未改。
+6. 【A3】`js/sim/autopilot.js`：APP/G-S 无自动油门时的油门下限 0.25
+   加高度门槛，仅 (agl ?? pos.y) > 60 m 时生效；低空拉平阶段飞行员
+   收油门不再被 AP 顶回去。
+7. 【A2 窄化】`js/sim/autopilot.js`：`stepAutopilot` 开头失速即断
+   开——`d.stalled` 为真时 disconnect 并记
+   `ap.disconnectReason = 'STALL'` 后返回（createAutopilot 新增该字
+   段，初值 ''）。人工大操纵断开 main.js 已有，未重做。
+8. 【A7】`js/sim/autopilot.js`：LOC/G-S 的几何只对出发跑道成立。有
+   飞行计划且本地系距原点 > 20 km 时，LOC/G-S 分支不写航向/垂直目
+   标，回落到 LNAV/HDG/ALT 等其他模式，避免远离出发场后被垃圾导引
+   接管。
+9. 【M6】`js/sim/fdm.js` `rotateToward`：近反向时 sin(ang)≈0、slerp
+   系数爆掉、返回抵消后的垃圾矢量；加守卫 s < 1e-6 直接返回原矢
+   量。函数现导出供测试。
+10. 【M2】`js/sim/fdm.js` `isaDensity`：11 km 以上改 ISA 平流层指数
+    衰减 0.3639·exp(−(h−11000)/6341.6)，与对流层公式在 11 km 处连
+    续。旧实现把高度钳在 11 km，巡航高度（约 11.9 km）的密度被高估。
+11. 【L3】`js/sim/fdm.js` `stepFlight`：调用顺序改为先 updateNav 后
+    updateDerived，`derived.nav` 为本帧数据（旧顺序首帧为 null、恒
+    慢一帧）。updateNav 读到的 derived.gsKt 变为上一帧值，对
+    ETA/VNAV 估算无碍。
+
 ## V5.3.2 · 2026-12-10（build 2026-12-10 r23，Claude 续审新发现批修）
 
 本版修复 Claude 续审（补传 route/ground/settings/instruments 等模块后）

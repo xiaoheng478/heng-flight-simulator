@@ -1,11 +1,11 @@
 // HENG FLIGHT SIMULATOR — 飞行动力学自动化测试
 // 运行：node tests/fdm.test.mjs（或 npm test）
 // 包含：分项物理测试 + 脚本自动驾驶完整飞行（起飞→爬升→转弯→下降→着陆→刹车停稳）
-import { createFlight, stepFlight } from '../js/sim/fdm.js';
+import { createFlight, stepFlight, windToLocal, rotateToward, isaDensity } from '../js/sim/fdm.js';
 import { startEngine } from '../js/sim/engine.js';
 import { getAircraft } from '../js/data/aircraft.js';
 import { getAirport } from '../js/data/airports.js';
-import { getWeather } from '../js/sim/weather.js';
+import { getWeather, windVector } from '../js/sim/weather.js';
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -245,6 +245,57 @@ console.log('[10] 过载（法向加速度）与迎角告警');
   });
   check('低速大迎角时出现「迎角偏大」告警', sawHigh, `alpha=${st2.derived.alphaDeg.toFixed(1)}`);
   check('继续拉杆最终进入失速', sawStall && st2.stats.stallEvents > 0, `stallEvents=${st2.stats.stallEvents}`);
+}
+
+// ---------- 11. r24：风矢量旋转（F1）/ 航迹角（F5）/ 平流层密度（M2）/ rotateToward 守卫（M6） ----------
+console.log('[11] r24 fdm 修复（F1/F5/M2/M6）');
+{
+  // F1：windToLocal 必须与 route.worldToLocal 同一旋转。本地系 -z 为跑道
+  // 方向：顺风（吹向跑道方向）本地 z 应为负，逆风为正。旧实现旋转反了。
+  const wvTail = windVector(getWeather('clear'), 270, 0);   // 西风，吹向东
+  const locTail = windToLocal(wvTail, 90);                   // 跑道 90°（朝东）
+  check('F1：跑道 90° + 风从 270°（顺风）→ 本地 z < 0', locTail.z < 0, `z=${locTail.z.toFixed(2)}`);
+  const wvHead = windVector(getWeather('clear'), 90, 0);    // 东风，吹向西
+  const locHead = windToLocal(wvHead, 90);
+  check('F1：跑道 90° + 风从 090°（逆风）→ 本地 z > 0', locHead.z > 0, `z=${locHead.z.toFixed(2)}`);
+  const loc360 = windToLocal(wvTail, 360);
+  check('F1：360° 跑道本地风 = 世界风（不旋转）',
+    Math.abs(loc360.x - wvTail.x) < 1e-9 && Math.abs(loc360.z - wvTail.z) < 1e-9,
+    `(${loc360.x.toFixed(3)},${loc360.z.toFixed(3)}) vs (${wvTail.x.toFixed(3)},${wvTail.z.toFixed(3)})`);
+  const wvN = windVector(getWeather('clear'), 360, 0);      // 北风，吹向南
+  const locN = windToLocal(wvN, 90);
+  check('F1：跑道 90° + 北风侧风不镜像（本地 x > 0，与 worldToLocal 一致）', locN.x > 0, `x=${locN.x.toFixed(2)}`);
+
+  // F5：trackDeg 是真航迹角。RJTT 34L 跑道航向 337°，本地航迹正北
+  // （vel 沿 -z）时真航迹角必须是 337，而非本地 0
+  const st = mkFlight('a320', 'rjtt', 0);
+  st.onGround = false; st.pos.y = 1000;
+  st.vel.x = 0; st.vel.y = 0; st.vel.z = -100;
+  stepFlight(st, ctl0(), 1 / 60);
+  check('F5：跑道 337°、本地航迹正北 → trackDeg = 337', Math.abs(st.derived.trackDeg - 337) < 3,
+    `track=${st.derived.trackDeg.toFixed(1)}`);
+  const stP = mkFlight('a320', 'rjtt', 0);
+  stepFlight(stP, ctl0(), 1 / 60);
+  check('F5：低速时 trackDeg 回退机头航向', stP.derived.trackDeg === stP.heading,
+    `track=${stP.derived.trackDeg} hdg=${stP.heading}`);
+
+  // M2：ISA 平流层密度：11 km 以上指数衰减、11 km 处与对流层公式连续
+  check('M2：isaDensity(11887) < isaDensity(11000)（巡航高度密度继续下降）',
+    isaDensity(11887) < isaDensity(11000), `${isaDensity(11887).toFixed(4)} vs ${isaDensity(11000).toFixed(4)}`);
+  check('M2：11 km 处连续（≈0.3639）', Math.abs(isaDensity(11000) - 0.3639) < 0.001,
+    `${isaDensity(11000).toFixed(4)}`);
+  check('M2：对流层段不变（5000 m ≈ 0.736）', Math.abs(isaDensity(5000) - 0.736) < 0.002,
+    `${isaDensity(5000).toFixed(4)}`);
+
+  // M6：近反向时 rotateToward 的 slerp 分母趋零，旧实现返回抵消后的
+  // 垃圾矢量；守卫应原样返回 v。正常旋转不受影响
+  const rAnti = rotateToward({ x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, 0.3);
+  check('M6：近反向 rotateToward 返回原矢量（无 NaN/垃圾值）',
+    rAnti.x === 1 && rAnti.y === 0 && rAnti.z === 0, JSON.stringify(rAnti));
+  const rNorm = rotateToward({ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, 0.2);
+  check('M6：正常旋转仍工作（单位长、朝目标偏转）',
+    Math.abs(Math.hypot(rNorm.x, rNorm.y, rNorm.z) - 1) < 1e-9 && rNorm.y > 0.19,
+    JSON.stringify(rNorm));
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
