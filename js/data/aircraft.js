@@ -17,7 +17,8 @@ export const AIRCRAFT = [
     cgMacRange: [10, 26],  // 重心范围（%MAC 近似，POH 包线折算）
     cgBaseMac: 18,
     cockpitStyle: 'ga',    // 通用航空圆表驾驶舱
-    eyeFromNoseM: 2.55,    // 驾驶员眼位距机头
+    eyeFromNoseM: 2.55,    // 驾驶员眼位距机头（近似值，未取得厂商精确站位）
+    eyeAboveGroundM: 2.03, // 停机时设计眼位离地高度 ≈2.03 m（约 6 ft 8 in，GA 机量级近似值；r20 视角真实化）
     livery: 'cessna',
     fuelCapKg: 144,        // 可用燃油 53 美制加仑 ≈ 144 kg
     fuelCapL: 201,
@@ -78,7 +79,8 @@ export const AIRCRAFT = [
     cgMacRange: [15, 40],  // 重心范围 %MAC（FCOM 包线近似）
     cgBaseMac: 25,
     cockpitStyle: 'airbus',// 空客侧杆电传驾驶舱
-    eyeFromNoseM: 3.35,
+    eyeFromNoseM: 4.60,    // 眼位距机头（近似：眼位在前起落架站位 5.07 m 稍前方，Airbus ACAP）
+    eyeAboveGroundM: 4.56, // 停机设计眼位离地 4.56 m（Airbus ACAP §4-4-0 座舱静止视野图；r20 视角真实化）
     livery: 'airbus',
     fuelCapKg: 21400,      // 27,200 L 航油 ≈ 21,400 kg（密度 0.785）
     fuelCapL: 27200,
@@ -136,7 +138,8 @@ export const AIRCRAFT = [
     cgMacRange: [10, 33],  // 重心范围 %MAC（FCOM 包线近似）
     cgBaseMac: 24,
     cockpitStyle: 'boeing',// 波音驾驶盘驾驶舱
-    eyeFromNoseM: 3.20,
+    eyeFromNoseM: 4.20,    // 眼位距机头（近似：眼位在前起落架站位稍前方，未取得厂商精确站位）
+    eyeAboveGroundM: 3.66, // 停机设计眼位离地 ≈3.66 m（约 12 ft，737NG 通用公开值近似；Boeing ACAP §4.4 为图形页无文本数字；r20 视角真实化）
     livery: 'ryanair',
     fuelCapKg: 20896,      // 26,020 L ≈ 20,896 kg
     fuelCapL: 26020,

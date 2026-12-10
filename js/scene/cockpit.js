@@ -9,6 +9,8 @@
 // 坐标与飞机模型一致：机头 -Z，右 +X，上 +Y。内部零件以「机长眼位」为基准
 // 摆放（眼位距机头距离取自各机型数据 eyeFromNoseM），保证视线/遮光罩/仪表台
 // 的遮挡关系正确；V4.0 降低遮光罩并下移风挡下沿，使停在跑道上能看到前方道面。
+// V5.2.0 r20：眼位高度改按各机型真实设计眼位（design eye reference point）
+// 设定——eyeOf() 用 eyeAboveGroundM − gearHeightM 换算，见该函数注释。
 // =====================================================================
 import * as THREE from '../../lib/three.module.min.js';
 import { drawPFD, drawND, drawECAM, drawECAM2, drawStandby, drawGauges } from '../ui/displays.js';
@@ -17,10 +19,14 @@ const D2R = Math.PI / 180;
 
 function eyeOf(ac) {
   const fromNose = ac.eyeFromNoseM || ac.lengthM * 0.09;
-  // V5.1：眼点比 V4.0 抬高 0.10 m（0.30→0.40）。真机机长眼位距机身中线约 0.45–0.55 m
-  // （座位高 0.55 m 减去机身中心线偏移），抬高后前沿视野里跑道占比接近参考照片，
-  // 同时遮光罩仍在视线下方，不会挡跑道。
-  return { x: ac.cockpitStyle === 'ga' ? -0.35 : -0.42, y: 0.40, z: -ac.lengthM / 2 + fromNose };
+  // 眼高（V5.2.0 r20 视角真实化，取代 V5.1 的统一 0.40）：旧版三机型统一眼高
+  // 与真机设计眼位离地高度对不上（A320 旧值折算只有 3.70 m，真值 4.56 m）。
+  // 现按各机型停机设计眼位离地高度换算：eye.y = eyeAboveGroundM − gearHeightM
+  // （机体原点在机身参考线，停机时原点离地 gearHeightM）。A320 4.56−3.40=1.16；
+  // B738 3.66−3.60=0.06；C172 2.03−1.15=0.88。数据来源与近似标注见
+  // js/data/aircraft.js 各机型条目。V5.1 的立柱收细、仪表台下移等视线改动不受影响。
+  const y = (ac.eyeAboveGroundM && ac.gearHeightM) ? ac.eyeAboveGroundM - ac.gearHeightM : 0.40;
+  return { x: ac.cockpitStyle === 'ga' ? -0.35 : -0.42, y, z: -ac.lengthM / 2 + fromNose };
 }
 
 function makeMats(style) {

@@ -1810,8 +1810,11 @@ function loop(ts) {
     // 视线：机头方向略下压（V4.0 加大下压角，地面时能看到前方跑道）
     // V5.1：叠加玩家拖动/按钮产生的 look 偏移（绕机体上轴 yaw、绕右翼轴 pitch），
     // 这样就可以在驾驶舱里自然转头看侧窗与顶板，且松手不回弹。
-    // 下压角 4.8→3.9：地平线略上移，跑道占比更接近参考照片，同时仪表台仍在视野下缘
-    wantLook.set(ex + f.x * 40 - u.x * 3.9, ey + f.y * 40 - u.y * 3.9, ez + f.z * 40 - u.z * 3.9);
+    // 基础下压（V5.2.0 r20 视角真实化）：3.9→3.5，即沿机体纵轴下压 5.0°
+    // （atan(3.5/40)），相当于飞行员注视前方近处跑道面的自然视线（A320 眼高
+    // 4.56 m 注视约 52 m 前方道面 ≈ 5.0°；C172 眼高 2.03 m 注视约 23 m ≈ 5.0°）。
+    // 眼位按设计眼位改正后，旧的大下压补偿不再需要；look 偏移仍叠加在此基准上。
+    wantLook.set(ex + f.x * 40 - u.x * 3.5, ey + f.y * 40 - u.y * 3.5, ez + f.z * 40 - u.z * 3.5);
     const lk = flight.look || { yaw: 0, pitch: 0 };
     if (lk.yaw || lk.pitch) {
       const dv = new THREE.Vector3(wantLook.x - ex, wantLook.y - ey, wantLook.z - ez);
@@ -1820,7 +1823,9 @@ function loop(ts) {
       wantLook.set(ex + dv.x, ey + dv.y, ez + dv.z);
     }
     cam.up.set(u.x, u.y, u.z);
-    cam.fov = Math.min(72, 62 + Math.abs(st.pitch) * 0.06);
+    // 垂直视场固定 60°（V5.2.0 r20）：旧版 62° 起、随俯仰放大到 72° 会改变座舱
+    // 构件在画面中的角尺寸占比，与真机座舱照片的目视比例对不上，故改固定值。
+    cam.fov = 60;
   } else if (flight.camMode === 1) {
     const dist = st.ac.lengthM * 0.85 + 8;
     wantPos.set(acPos.x - f.x * dist + u.x * dist * 0.26,

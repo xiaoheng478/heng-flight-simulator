@@ -381,7 +381,8 @@ export function buildAircraftModel(ac) {
       group.add(stripe);
     }
     parts.cockpitHide = [fus];
-    group.userData.eye = { x: -0.35, y: 0.55, z: -L / 2 + (ac.eyeFromNoseM || 2.55) };
+    // 备用眼位与 cockpit.js eyeOf() 同一换算（r20）：eyeAboveGroundM − gearHeightM
+    group.userData.eye = { x: -0.35, y: (ac.eyeAboveGroundM && ac.gearHeightM) ? ac.eyeAboveGroundM - ac.gearHeightM : 0.55, z: -L / 2 + (ac.eyeFromNoseM || 2.55) };
     group.userData.gearHeight = gh;
     group.userData.length = L;
     return finish(group, parts, ac);
@@ -538,7 +539,8 @@ export function buildAircraftModel(ac) {
   parts.cockpitHide = [fus.cockpitGlass, fus.body];
 
   // 备用眼位（无 3D 驾驶舱时用）：机长座位、风挡正后方（距机头取机型数据）
-  group.userData.eye = { x: -0.42, y: dims.radius * 0.34 + 0.30, z: -L / 2 + (ac.eyeFromNoseM || dims.nose * 0.98) };
+  // 眼高与 cockpit.js eyeOf() 同一换算（r20）：eyeAboveGroundM − gearHeightM
+  group.userData.eye = { x: -0.42, y: (ac.eyeAboveGroundM && ac.gearHeightM) ? ac.eyeAboveGroundM - ac.gearHeightM : dims.radius * 0.34 + 0.30, z: -L / 2 + (ac.eyeFromNoseM || dims.nose * 0.98) };
   group.userData.gearHeight = ac.gearHeightM || 3.4;
   group.userData.length = L;
   group.userData.dims = dims;

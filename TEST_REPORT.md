@@ -442,3 +442,39 @@ HUD 底边与调试面板仍分离；仪表面板与调试面板无重叠。截�
 **回归测试**：新增 `tests/scene-lint.test.mjs`，人为把 `m4.matrix` 还原回旧写法会被它判 FAIL（已实测），
 纳入 `ci.sh` 与 `package.json`；全量 `bash ci.sh` 通过（fdm 34 / straight 19 / phase 24 / physics 47 / v4-systems 48 / v3-acceptance 48 / scene-lint 2）。
 
+
+## V5.2.0 驾驶舱视角真实化验证（build 2026-12-10 r20）
+
+基线说明：本节改动由基于 V5.0.1 的 r20 备制树逐行对照移植到 V5.1.1 r19 基线，
+与 V5.1 自带的驾驶舱视线改动合并（精确清单见 CHANGELOG 的 V5.2.0 条目）。
+
+**改动**：
+- 眼位：`js/data/aircraft.js` 新增 `eyeAboveGroundM`（A320 4.56 / B738 3.66 /
+  C172 2.03 m），A320 `eyeFromNoseM` 3.35→4.60、B738 3.20→4.20、C172 2.55 不变；
+  `js/scene/cockpit.js` `eyeOf()` 与 `js/scene/model.js` 两处备用眼位统一按
+  `eyeAboveGroundM − gearHeightM` 换算 eye.y（A320 →1.16、B738 →0.06、C172 →0.88；
+  无数据回退 V5.1 的 0.40）。
+- 相机：`js/main.js` 座舱模式垂直 FOV 固定 60°（旧：62° 起随俯仰放大至 72°）；
+  视线基础下压 3.9→3.5（5.0°），V5.1 的 look 转头偏移保留。
+- world.js **未改**：备制树的地面 −0.55 未移植——V5.1 的现行修法（跑道 +0.12
+  ＋负 polygonOffset、地面 −1.6，间隔约 1.72 m）已覆盖同一问题，下述实测证明
+  新眼高下跑道稳定，无需再动。
+
+**自动测试**：`bash ci.sh` 全过——7 个套件共 208 项通过、0 失败
+（fdm 34 / straight 19 / phase 24 / physics 47 / v4-systems 34 / v3-acceptance 48 /
+scene-lint 2），静态自检通过。
+
+**浏览器实测**（本地 Puppeteer/Chromium + SwiftShader，1280×720，ZGGG 02L 停机，
+座舱视角，四次进入飞行 `pageerror` 均为 0）：
+- A320 晴天：跑道正前方完整可见（入口编号+中线），仪表台居画面下部。截图 `r20-final-a320.png`。
+- B738 晴天：同上。截图 `r20-final-b738.png`。
+- C172 晴天：跑道在前方可见，六联圆表在画面下部。截图 `r20-final-c172.png`。
+- A320 多云：渲染正常不崩、跑道可见。截图 `r20-final-a320-cloudy.png`（本帧云团不在取景内）。
+
+**NOT VERIFIED / 近似项**：
+- 眼位纵向站位（eyeFromNoseM）未取得厂商精确站位数据，A320/B738 为按前起落架
+  站位推定的近似值，C172 沿用旧值。
+- B738 眼高 3.66 m 为通用公开值近似（Boeing ACAP §4.4 为图形页、无文本数字）；
+  C172 眼高 2.03 m 为 GA 量级近似。A320 眼高 4.56 m 为 Airbus ACAP §4-4-0 原值。
+- 仪表台画面占比只做了与真机座舱照片的定性对照，未做逐照片量测。
+- 安卓真机、竖屏小宽布局、飞行中（非停机）视角未验。
