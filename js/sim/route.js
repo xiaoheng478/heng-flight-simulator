@@ -137,7 +137,9 @@ export function updateNav(st) {
   for (let i = st._wptIdx; i < wps.length - 1; i++) {
     remainM += Math.hypot(wps[i + 1].local.x - wps[i].local.x, wps[i + 1].local.z - wps[i].local.z);
   }
-  const gsMs = Math.max(15, st.derived.gsKt * 0.514444 || 15);
+  const gsKt = st.derived.gsKt || 0;
+  // 地面/低速时按巡航速度估算 ETA：旧代码用 15 m/s 下限除，停机时 VHHH→RJTT 会显示 3387 分钟
+  const spdMs = gsKt >= 50 ? gsKt * 0.514444 : (st.ac?.cruiseKt || 120) * 0.514444;
   // 目标航向（本地系）：航向角 = atan2(dx, -dz)
   const brgToNext = (Math.atan2(next.local.x - st.pos.x, -(next.local.z - st.pos.z)) / D2R + 360) % 360;
   const destDistM = Math.hypot(st.pos.x - plan.destLocal.x, st.pos.z - plan.destLocal.z);
@@ -145,7 +147,7 @@ export function updateNav(st) {
     nextName: next.name,
     distNextKm: Math.round(distNextM / 100) / 10,
     distRemainKm: Math.round(remainM / 100) / 10,
-    etaMin: Math.round(remainM / gsMs / 60),
+    etaMin: Math.round(remainM / spdMs / 60),
     brgToNext: Math.round(brgToNext),
     destDistKm: Math.round(destDistM / 100) / 10,
     wptIdx: st._wptIdx, wptCount: wps.length,

@@ -1,3 +1,31 @@
+# V5.1.1（build 2026-12-10 r19）测试记录 —— 停机 ETA 修复
+
+本版只修一处：`js/sim/route.js` 的 `updateNav` ETA 估算（旧逻辑用 15 m/s 下限除剩余距离，
+停机时 VHHH→RJTT 显示 3387 分钟）。修法：地速 ≥50 kt 用真实地速；地面/低速按机型巡航
+速度估算。V5.1 r18 其余内容原样保留。
+
+## 一、自动化（`bash ci.sh`）
+
+| 套件 | 通过 | 失败 |
+|---|---|---|
+| fdm（飞行动力学） | 34 | 0 |
+| straight（直线/航向保持） | 19 | 0 |
+| phase（阶段状态机） | 24 | 0 |
+| physics（物理回归） | 47 | 0 |
+| v4-systems（系统/AP/舱门，含新增第 7 节 ETA 2 项） | 34 | 0 |
+| v3-acceptance（48 项验收） | 48 | 0 |
+| scene-lint（静态场景回归） | 2 | 0 |
+| **合计** | **208** | **0** |
+
+## 二、浏览器实测（Puppeteer + Chromium，桌面视口 1280×720）
+
+- 场景：自定义飞行，A320，VHHH 07L 停机，目的地 RJTT，晴天。
+- 结果：导航条显示「剩余 3048.4 km · ETA **219 min**」（旧逻辑为 3387 min），与计划 ETE 量级一致；页面错误 0。
+- 截图：`~/workspace/hfs-v3-shots/r19-eta-parked.png`（本地留存，未入仓）。
+- 说明：本次为桌面视口功能验证，不替代 V5.1 记录中的移动端视口实测；Android 真机仍未测（沿用既有结论）。
+
+---
+
 # V5.1（build 2026-12-09 r18）测试记录
 
 测试环境：Linux 容器内 Chromium（`/usr/local/bin/chromium`，`--enable-unsafe-swiftshader`），

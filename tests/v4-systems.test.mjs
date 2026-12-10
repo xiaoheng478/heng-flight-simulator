@@ -187,5 +187,23 @@ console.log('[6] 目的地机场地面高度与到达判定');
     `alt=${st.derived.altFt.toFixed(0)} ft`);
 }
 
+// ---------- 7. r19：停机时 ETA 按巡航速度估算（旧逻辑用 15 m/s 下限除，VHHH→RJTT 显示 3387 分钟）----------
+console.log('[7] 停机 ETA');
+{
+  const vh = getAirport('vhhh'), rj = getAirport('rjtt'), ac = getAircraft('a320');
+  const plan = buildPlan({ depAp: vh, depRwy: vh.runways[0], destAp: rj, destRwy: rj.runways[0], aircraft: ac, cruiseAltFt: 39000, fuelKg: 15000, pax: 120, cargoKg: 1500 });
+  const st = createFlight({ aircraft: ac, airport: vh, runway: vh.runways[0], fuelKg: 15000, weatherPreset: getWeather('cloudy'), windDirDeg: 0, plan, pax: 120, cargoKg: 1500 });
+  const ctl = ctl0();
+  for (let i = 0; i < 60; i++) stepFlight(st, ctl, DT);
+  check('停机 ETA 接近计划 ETE（非几千分钟）', st.nav && st.nav.etaMin > 60 && st.nav.etaMin < 400,
+    `etaMin=${st.nav?.etaMin} eteMin=${plan.eteMin}`);
+  // 巡航速度下 ETA 改用真实地速：把速度提到约 400 kt，ETA 应与按地速算的一致（±15%）
+  st.vel.z = -205; st.vel.x = 0;
+  for (let i = 0; i < 60; i++) stepFlight(st, ctl, DT);
+  const expectMin = (st.nav.distRemainKm * 1000) / (st.derived.gsKt * 0.514444) / 60;
+  check('巡航 ETA 用真实地速', st.nav && Math.abs(st.nav.etaMin - expectMin) / expectMin < 0.15,
+    `etaMin=${st.nav?.etaMin} expect=${expectMin.toFixed(0)} gsKt=${st.derived.gsKt.toFixed(0)}`);
+}
+
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
