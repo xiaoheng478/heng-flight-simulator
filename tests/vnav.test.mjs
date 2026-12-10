@@ -133,5 +133,24 @@ console.log('[5] AP VNAV 导引');
   check('目标高度附近 VNAV 交还', ap4._vnavEngaged === false && Math.abs(ctl4.elevator) < 0.05, `${ctl4.elevator}`);
 }
 
+// ---------- 6. 自动驾驶下滑道高度基准（r22 H4：AGL 口径） ----------
+console.log('[6] AP G/S 高度基准');
+{
+  const ctl0 = () => ({ throttle: 0, elevator: 0, aileron: 0, rudder: 0, brake: false });
+  // 距入口 3000 m → 3° 下滑道目标高度 ≈ 157.2 m。飞机真实离地高度恰在下滑道上
+  //（agl=157.3），但相对出发机场标高面为 307.3（目的地地形高出标高面 150 m）：
+  // 若 AP 误用 pos.y，会以为高出下滑道 150 m 而猛压低头；用 agl 时误差 ≈ 0。
+  const mkGs = () => ({
+    crashed: false, onGround: false, heading: 0, roll: 0, rollRate: 0, pitch: 0,
+    pos: { x: 0, y: 307.3, z: -3000 }, agl: 157.3,
+    ap: { elevM: 15 }, rwy: { headingDeg: 0 }, nav: null, vnav: null,
+    derived: { iasKt: 140, vsMs: 0, gsKt: 140 },
+  });
+  const apG = createAutopilot(); apG.on = true; apG.gs = true;
+  const ctlG = ctl0(); stepAutopilot(apG, mkGs(), ctlG, 1 / 60);
+  check('G/S 误差按 AGL 计算：在下滑道上不猛压低头', ctlG.elevator > 0.3, `elevator=${ctlG.elevator}`);
+  check('G/S 在 AGL 口径下判定截获', apG.gsCaptured === true);
+}
+
 console.log(`\nVNAV 测试：${pass} 通过 / ${fail} 失败`);
 if (fail) process.exit(1);

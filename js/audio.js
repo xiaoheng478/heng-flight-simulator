@@ -29,6 +29,7 @@ export function createAudio() {
   let loadState = 'idle';        // idle | loading | ready | failed
   let engineNode = null, engineKind = null;
   let windNode = null, cabinNode = null;
+  let loopsKey = null;   // 已建循环音的 (机型|采样加载状态)，任一变化都要重建
   let spatial = 0;               // 0 = 外部视角，1 = 驾驶舱
   let lastGearTarget = 1;
   let lastGpwsAt = 0;
@@ -138,9 +139,17 @@ export function createAudio() {
 
   function buildLoops(isJet) {
     const c = ensure(); if (!c) return;
-    if (engineNode && engineKind === (isJet ? 'jet' : 'piston')) return;
+    // 重建键 = 机型 + 采样加载状态：首帧采样还没解码完时只能用合成噪声建
+    // engineNode，那时若只按机型判重，loadState 变 ready 后真实采样永远
+    // 换不上（wind/cabin 也同帧定型为 null）。键变化就整组停掉重建（r22 修复 H1）。
+    const kind = isJet ? 'jet' : 'piston';
+    const key = kind + '|' + loadState;
+    if (engineNode && loopsKey === key) return;
     stopLoop(engineNode); engineNode = null;
-    engineKind = isJet ? 'jet' : 'piston';
+    stopLoop(windNode); windNode = null;
+    stopLoop(cabinNode); cabinNode = null;
+    loopsKey = key;
+    engineKind = kind;
     if (isJet && buffers.engineJet) {
       engineNode = loopFrom(buffers.engineJet, 0);
     } else {
@@ -197,7 +206,10 @@ export function createAudio() {
     if (ft !== lastFlapTarget) { lastFlapTarget = ft; servoBurst(); }
 
     const running = d.engineRunning ? 1 : 0;
-    const n1 = Math.max(0, Math.min(110, (d.n1 || 0) * 100 || (d.rpm || 0)));
+    // d.n1 的单位就是百分比（fdm 由 engine.n1Pct 直传，如 104 表示 104%），
+    // 直接按百分比用；下方 n1/95、n1/98 的归一本来就是按百分比尺度写的。
+    // 活塞机 n1 恒为 0，此时回落到 d.rpm（回退分支保持不变）。（r22 修复 M4）
+    const n1 = Math.max(0, Math.min(110, (d.n1 || 0) || (d.rpm || 0)));
     const spool = running * (0.2 + 0.8 * Math.min(1, n1 / 95));
     const se = spatial ? 1 : 0.82;                 // 驾驶舱内更近
     if (engineNode) {
@@ -300,6 +312,7 @@ export function createAudio() {
     stopLoop(windNode); windNode = null;
     stopLoop(cabinNode); cabinNode = null;
     engineKind = null;
+    loopsKey = null;
     if (ctx && ctx.state === 'running') ctx.suspend();
   }
 

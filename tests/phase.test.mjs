@@ -1,7 +1,7 @@
 // HENG FLIGHT SIMULATOR — 第二阶段单测：飞行阶段状态机 + 起飞/着陆性能估算
 // 运行：node tests/phase.test.mjs
 import assert from 'node:assert/strict';
-import { nextPhase, PHASE_LABELS } from '../js/sim/phase.js';
+import { nextPhase, updatePhase, PHASE_LABELS } from '../js/sim/phase.js';
 import { stallSpeedKt, clMaxAt, vrKtAtWeight, takeoffRollM, landingRollM, runwayCheck } from '../js/sim/perf.js';
 import { AIRCRAFT } from '../js/data/aircraft.js';
 
@@ -132,6 +132,58 @@ t('跑道余量判定三档', () => {
 t('B738 起飞滑跑估算与手册量级一致（±25%）', () => {
   const d = takeoffRollM({ ac: B738, weightKg: B738.mtowKg, rho: 1.225, vrKt: B738.vrKt });
   approx(d, B738.takeoffRollM, B738.takeoffRollM * 0.25, '手册量级');
+});
+t('逆风缩短着陆滑跑距离（M9）', () => {
+  const calm = landingRollM({ ac: A320, touchdownKt: A320.vrefKt, tailwindMs: 0 });
+  const head = landingRollM({ ac: A320, touchdownKt: A320.vrefKt, tailwindMs: -6 });
+  assert.ok(head < calm, `逆风 ${head} 应小于无风 ${calm}`);
+  approx(head / calm, 0.85, 0.001, '逆风 6 m/s 时风项触及 0.85 下限');
+});
+
+console.log('\n[6] updatePhase：起飞滑跑口径（H3）与接地时间线（M8）');
+function mkGroundSt() {
+  return {
+    onGround: true, crashed: false, phase: 'parked', phaseTime: 0, phaseMaxAlt: 0, _tdHold: 0,
+    agl: 0, pos: { x: 0, y: 0, z: 0 }, parkBrake: false,
+    _eo: { out01: 0.3 },
+    stats: { totalTime: 0, wasAirborne: false, phaseTimes: {}, phaseLog: [] },
+  };
+}
+t('小油门滑行不计入起飞滑跑距离（H3）', () => {
+  const st = mkGroundSt();
+  const d = { gsKt: 12, vsFpm: 0 };
+  for (let i = 0; i < 600; i++) updatePhase(st, 1 / 60, d);   // 滑行 10 s（约 62 m）
+  assert.ok(!st.stats.rollStarted, '滑行不应置位起滑');
+  assert.ok(!st.stats.takeoffRollDistanceM, `滑行段不应计入，实际 ${st.stats.takeoffRollDistanceM}`);
+});
+t('起飞推力置位后只累计起滑段（H3）', () => {
+  const st = mkGroundSt();
+  const d = { gsKt: 12, vsFpm: 0 };
+  for (let i = 0; i < 600; i++) updatePhase(st, 1 / 60, d);   // 先滑行 10 s
+  st._eo = { out01: 1 };                                       // 推满起飞推力
+  d.gsKt = 60;
+  for (let i = 0; i < 600; i++) updatePhase(st, 1 / 60, d);   // 起滑 10 s（约 309 m）
+  assert.ok(st.stats.rollStarted, '起飞推力应置位起滑');
+  approx(st.stats.takeoffRollDistanceM, 60 * 0.514444 * 10, 1, '只累计起滑段（不含滑行 62 m）');
+});
+t('驻车刹车未松开时不起滑置位（H3）', () => {
+  const st = mkGroundSt();
+  st.parkBrake = true; st._eo = { out01: 1 };
+  const d = { gsKt: 0, vsFpm: 0 };
+  for (let i = 0; i < 120; i++) updatePhase(st, 1 / 60, d);
+  assert.ok(!st.stats.rollStarted && !st.stats.takeoffRollDistanceM);
+});
+t('接地保持期内 phaseLog 补记 touchdown 且只记一条（M8）', () => {
+  const st = mkGroundSt();
+  st.phase = 'flare';
+  st.stats.phaseLog.push({ t: 0, phase: 'flare', label: '拉平' });
+  st.stats.wasAirborne = true;
+  st._tdHold = 2.0;
+  const d = { gsKt: 40, vsFpm: 0 };
+  for (let i = 0; i < 4; i++) updatePhase(st, 0.5, d);        // 2 秒保持期
+  const td = st.stats.phaseLog.filter(e => e.phase === 'touchdown');
+  assert.equal(td.length, 1, `touchdown 应恰有 1 条，实际 ${td.length}`);
+  assert.equal(st.phase, 'touchdown');
 });
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

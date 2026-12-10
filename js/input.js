@@ -66,6 +66,9 @@ export class InputController {
     this.stick.pointerId = null; this.stick.raw = { x: 0, y: 0 };
     this.rudderTouch = 0;
     this.brakeTouch = false;
+    // 按键状态必须一并清掉：失焦/切后台时 keyup 会被系统吞掉，若 keys 里
+    // 还留着 's'/'w' 等键，恢复后 update() 会继续按住舵面（r22 修复 H2）
+    this.keys = {};
     this.ctl.elevator = 0; this.ctl.aileron = 0; this.ctl.rudder = 0;
     this._lastReason = reason;
   }

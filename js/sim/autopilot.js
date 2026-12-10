@@ -79,7 +79,9 @@ export function stepAutopilot(ap, st, ctl, dt) {
     if (g) {
       // 下滑道：目标高度 = 距离×tan3°，目标 VS 用地速换算
       const tgtAltAgl = g.distToThrM * GS_TAN;
-      const errM = tgtAltAgl - st.pos.y;
+      // 误差基准用真实离地高度 AGL（地形之上），与 phase.js 同口径；
+      // st.pos.y 是相对出发机场标高面的高度，目的地标高不同时会系统性偏置（r22 修复 H4）
+      const errM = tgtAltAgl - (st.agl ?? st.pos.y);
       if (Math.abs(errM) < 120) ap.gsCaptured = true;
       const gsMs = (d.gsKt || 140) * 0.5144;
       vsTgtMs = clamp(gsMs * GS_TAN + errM * 0.35, -6, 2);
@@ -134,7 +136,7 @@ export function apSummary(ap) {
   else { if (ap.loc) p.push('LOC'); if (ap.gs) p.push('G/S'); }
   if (ap.lnav) p.push('NAV');
   if (ap._vnavEngaged) p.push('VNAV');
-  if (ap.hdg) p.push(`HDG ${String(Math.round(ap.tgtHdgDeg) % 360).padStart(3, '0')}`);
+  if (ap.hdg) p.push(`HDG ${String(((Math.round(ap.tgtHdgDeg) % 360) + 360) % 360).padStart(3, '0')}`);
   if (ap.alt) p.push(`ALT ${Math.round(ap.tgtAltM * 3.28084)}`);
   if (ap.vs) p.push(`VS ${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm}`);
   if (ap.spd) p.push(`SPD ${ap.tgtSpdKt}`);

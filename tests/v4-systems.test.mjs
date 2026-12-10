@@ -7,6 +7,7 @@ import { getAirport, AIRPORTS } from '../js/data/airports.js';
 import { getWeather } from '../js/sim/weather.js';
 import { haversineKm, initialBearingDeg, buildPlan } from '../js/sim/route.js';
 import { createAutopilot, stepAutopilot } from '../js/sim/autopilot.js';
+import { createDoor, requestDoor, DOOR_STATE } from '../js/sim/door.js';
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -203,6 +204,23 @@ console.log('[7] 停机 ETA');
   const expectMin = (st.nav.distRemainKm * 1000) / (st.derived.gsKt * 0.514444) / 60;
   check('巡航 ETA 用真实地速', st.nav && Math.abs(st.nav.etaMin - expectMin) / expectMin < 0.15,
     `etaMin=${st.nav?.etaMin} expect=${expectMin.toFixed(0)} gsKt=${st.derived.gsKt.toFixed(0)}`);
+}
+
+// ---------- 8. r22：客舱门移动检查与发动机警告（M5） ----------
+console.log('[8] 客舱门（r22 M5）');
+{
+  const d1 = createDoor();
+  const moving = { onGround: true, derived: { gsKt: 10, engineRunning: false } };  // parkBrake 未定义
+  const r1 = requestDoor(d1, true, moving);
+  check('parkBrake 未定义且飞机在移动时禁止开门', r1.ok === false && d1.target === 0, r1.msg);
+  const d2 = createDoor();
+  const parkedEng = { onGround: true, parkBrake: true, derived: { gsKt: 0, engineRunning: true } };
+  const r2 = requestDoor(d2, true, parkedEng);
+  check('发动机运转时开门放行但给警告', r2.ok === true && r2.msg.includes('发动机运转中') && d2.state === DOOR_STATE.OPENING, r2.msg);
+  const d3 = createDoor();
+  const parkedOff = { onGround: true, parkBrake: true, derived: { gsKt: 0, engineRunning: false } };
+  const r3 = requestDoor(d3, true, parkedOff);
+  check('发动机关闭时开门为普通提示', r3.ok === true && !r3.msg.includes('发动机运转中'), r3.msg);
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

@@ -68,14 +68,20 @@ export function updatePhase(st, dt, d) {
   // 记录本次飞行到过的最高离地高度：刚离地时高度还很低，不能把它当成「进近/拉平」
   // V3.0：用真实 AGL（地形之上），不再用相对机场标高面的 pos.y
   st.phaseMaxAlt = Math.max(st.phaseMaxAlt || 0, st.agl != null ? st.agl : st.pos.y);
+  if (!st.stats.phaseLog) st.stats.phaseLog = [];
   // 接地瞬间保留 2 秒 "touchdown" 阶段，给玩家/报告一个明确的「刚接地」提示
   if (st._tdHold > 0) {
     st._tdHold -= dt;
     st.phase = 'touchdown';
     st.stats.phaseTimes.touchdown = (st.stats.phaseTimes.touchdown || 0) + dt;
+    // 这 2 秒也要进阶段时间线，否则报告里接地这一环是缺的（r22 修复 M8）；
+    // 只在末条不是 touchdown 时补一条，避免每帧重复写
+    const lastTd = st.stats.phaseLog[st.stats.phaseLog.length - 1];
+    if (!lastTd || lastTd.phase !== 'touchdown') {
+      st.stats.phaseLog.push({ t: st.stats.totalTime, phase: 'touchdown', label: PHASE_LABELS.touchdown });
+    }
     return st.phase;
   }
-  if (!st.stats.phaseLog) st.stats.phaseLog = [];
   const altAgl = st.agl != null ? st.agl : st.pos.y;
   const next = nextPhase({
     onGround: st.onGround, gsKt: d.gsKt, vsFpm: d.vsFpm, altAglM: altAgl,
@@ -97,9 +103,17 @@ export function updatePhase(st, dt, d) {
     st.stats.phaseTimes[st.phase] = (st.stats.phaseTimes[st.phase] || 0) + dt;
   }
   // 起飞滑跑 / 着陆滑跑的实测距离（跑道局部系：-z 为前进方向）
-  // 起飞滑跑距离从「开始滑动」算起（与手册同口径：松刹车到离地），而不是从 25 kt 起算
-  if (st.onGround && !st.stats.wasAirborne && d.gsKt > 1) {
-    st.stats.takeoffRollDistanceM = (st.stats.takeoffRollDistanceM || 0) + Math.max(0, d.gsKt) * 0.514444 * dt;
+  // 起飞滑跑距离口径：松刹车起滑到离地。旧逻辑地速一过 1 kt 就累计，找跑道、
+  // 等待的滑行段会被整段算进去（r22 修复 H3）；现在先等「起飞滑跑真正开始」
+  // 置位 rollStarted（驻车刹车已松开 + 发动机输出达到起飞量级 + 在地面未离地），
+  // 置位后才开始累计——小油门滑行不置位、不计入。
+  if (st.onGround && !st.stats.wasAirborne) {
+    if (!st.stats.rollStarted && !st.parkBrake && st._eo && st._eo.out01 >= 0.75) {
+      st.stats.rollStarted = true;
+    }
+    if (st.stats.rollStarted) {
+      st.stats.takeoffRollDistanceM = (st.stats.takeoffRollDistanceM || 0) + Math.max(0, d.gsKt) * 0.514444 * dt;
+    }
   }
   if (st.phase === 'rollout' || st.phase === 'touchdown') {
     st.stats.landingRollDistanceM = (st.stats.landingRollDistanceM || 0) + Math.max(0, d.gsKt) * 0.514444 * dt;

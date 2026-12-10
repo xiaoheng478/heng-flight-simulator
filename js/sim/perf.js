@@ -44,12 +44,13 @@ export function takeoffRollM({ ac, weightKg, rho, headwindMs = 0, vrKt }) {
   return ref * wRatio * wRatio * dRatio * windRatio;
 }
 
-// 着陆滑跑距离（米）：基准 × (Vtouch/Vref)² × 顺风项，刹车系数可缩放到 70%~100%
+// 着陆滑跑距离（米）：基准 × (Vtouch/Vref)² × 风分量项，刹车系数可缩放到 70%~100%
 export function landingRollM({ ac, touchdownKt, tailwindMs = 0, brakeEff = 1 }) {
   const ref = Number.isFinite(ac.landingRollM) ? ac.landingRollM : 300;
   const vref = Number.isFinite(ac.vrefKt) && ac.vrefKt > 0 ? ac.vrefKt : 60;
   const vRatio = clamp(touchdownKt / vref, 0.6, 2.2);
-  const tw = clamp(1 + tailwindMs / 12, 1, 1.6);
+  // 风项下限 0.85：逆风（tailwindMs 为负）应缩短滑跑，旧下限 1 把逆风收益整段砍掉（r22 修复 M9）
+  const tw = clamp(1 + tailwindMs / 12, 0.85, 1.6);
   return ref * vRatio * vRatio * tw / clamp(brakeEff, 0.6, 1);
 }
 

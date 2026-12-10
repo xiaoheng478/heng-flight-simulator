@@ -30,12 +30,18 @@ export function requestDoor(door, wantOpen, st) {
   if (wantOpen && airborne) {
     return { ok: false, msg: '⚠ 空中禁止打开客舱门（客舱已增压）' };
   }
-  if (wantOpen && st && st.parkBrake === false && st.derived && st.derived.gsKt > 3) {
+  // 驻车刹车判定用 !st.parkBrake：写成 === false 时，parkBrake 为 undefined
+  // （旧存档/异常状态）会整段跳过移动检查（r22 修复 M5）
+  if (wantOpen && st && !st.parkBrake && st.derived && st.derived.gsKt > 3) {
     return { ok: false, msg: '⚠ 飞机在移动，先停稳再开门' };
   }
   door.target = wantOpen ? 1 : 0;
   if (wantOpen) door.state = DOOR_STATE.OPENING;
   else door.state = DOOR_STATE.CLOSING;
+  if (wantOpen && st && st.derived && st.derived.engineRunning) {
+    // 文件头承诺的「发动机在转时开门给警告」：不阻止开门，只提示风险（r22 补齐 M5）
+    return { ok: true, msg: '⚠ 发动机运转中，客舱门开启——请远离进气口与排气区' };
+  }
   return { ok: true, msg: wantOpen ? '客舱门开启中…' : '客舱门关闭中…' };
 }
 

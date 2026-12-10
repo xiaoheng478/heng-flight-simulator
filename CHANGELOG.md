@@ -1,3 +1,39 @@
+## V5.3.1 · 2026-12-10（build 2026-12-10 r22，Claude 审查 P0 批修）
+
+本版集中修复一批经逐项查证属实的问题（来源：Claude 全项目代码审查意见，
+由主代理对着代码逐项核实后下单）。均为最小改动，不动 VNAV 公式与常数、
+AP 优先级（G/S > VS > VNAV > ALT）、驾驶舱眼位与地面高度。
+
+1. 【H2】`js/input.js`：`resetAll()` 漏清按键状态——失焦/切后台时 keyup
+   被系统吞掉，`keys` 里残留的键会让舵面在恢复后继续生效。补 `this.keys = {}`。
+2. 【H1】`js/audio.js`：循环音重建键改为（机型＋采样加载状态）。旧逻辑只按
+   机型判重，首帧采样未解码完时用合成噪声建的 engine/wind/cabin 就此定型，
+   真实录音加载完成后永远换不上；现在 loadState 变 ready 时整组停掉重建。
+3. 【M4】`js/audio.js`：N1 单位对齐。`d.n1` 本就是百分比（engine.n1Pct
+   直传），旧代码再 ×100 并钳到 110，喷气声在任何部分推力下都满负荷；
+   改为按百分比直接用（活塞机回落 d.rpm 的分支不变）。
+4. 【H3】`js/sim/phase.js`：起飞滑跑距离改为「起滑置位后」才累计——驻车
+   刹车松开＋发动机输出达到起飞量级（out01 ≥ 0.75）＋在地面未离地时置位
+   `rollStarted`；小油门滑行段不再整段计入（口径：松刹车起滑到离地）。
+5. 【H4】`js/sim/autopilot.js`：G/S 下滑道误差改用真实离地高度
+   `st.agl ?? st.pos.y`，与 phase.js 同口径；旧值用相对出发机场标高面的
+   pos.y，目的地地形高出标高面时误差系统性偏置。（同文件的 ALT 高度保持
+   与 VNAV 交还比较的是 MSL 高度——目标高度在 main.js 按 MSL 捕获——经
+   核实口径正确，不在本条范围内。）
+6. 【M9】`js/sim/perf.js`：着陆滑跑风分量项下限 1 → 0.85，逆风重新能
+   缩短滑跑（旧下限把逆风收益整段砍掉）。
+7. 【L3】`js/sim/autopilot.js`：`apSummary` 航向显示先归一到 0–359 再
+   补零，负航向不再显示成 "-30"。
+8. 【M5】`js/sim/door.js`：移动检查的驻车刹车判定由 `=== false` 改为
+   `!st.parkBrake`（undefined 时旧写法整段跳过检查）；补齐文件头承诺的
+   「发动机运转时开门警告」——放行开门但返回警告提示。
+9. 【M8】`js/sim/phase.js`：接地 2 秒保持期补写 phaseLog 的 touchdown
+   记录（末条去重），报告时间线不再缺接地这一环。
+10. 测试：新增 `tests/input.test.mjs`（3 项）、`tests/audio.test.mjs`
+    （7 项，假 WebAudio 验证 H1 重建与 M4 速率口径）；phase/v4-systems/
+    vnav 三个套件共新增 10 项（H3 起滑口径、M8 时间线、M9 逆风、H4 G/S
+    AGL 基准、M5 舱门）。全量 253 项全过（r21 为 233）。
+
 ## V5.3.0 · 2026-12-10（build 2026-12-10 r21，VNAV 垂直导航接入）
 
 把 GPT 生成的 VNAV 下降剖面模块正式接入（此前 TEST_REPORT 一直把 VNAV 列为

@@ -530,3 +530,47 @@ A320 停机 VHHH 07L → RJTT）：`pageerror` 0；HUD 导航条显示
 - 安卓真机、竖屏小宽布局未验（与 r20 同）。
 - VNAV 目标高度 3000 ft 为全机场统一约定值，未按机场标高/进近程序区分；
   航路点高度约束在现行航路数据下无约束源，约束检查仅模块层有测试覆盖。
+
+## V5.3.1 Claude 审查 P0 批修验证（build 2026-12-10 r22）
+
+问题来源：Claude 全项目代码审查提出的 P0 级条目，由主代理逐项对着代码
+核实后下单修复；本节只记实际改动与证据，未采纳/未改的条目在末尾如实标注。
+
+**自动化测试**（`bash ci.sh`）：全量 **253 项全过、0 失败**（r21 为 233；
+fdm 34 / straight 19 / phase 29 / physics 47 / v4-systems 37 /
+v3-acceptance 48 / scene-lint 2 / vnav 27 / input 3 / audio 7）。新增 20 项：
+
+- H2（input 3 项）：按住 's' 建立 elevator → `resetAll('blur')` 后 update
+  必须归零且 keys 清空；resetAll 不清油门但油门不再继续涨。
+- H1＋M4（audio 7 项，假 WebAudio harness）：加载中先建合成发动机循环、
+  无解码采样在播 → loadState 变 ready 后整组重建、真实采样上场、旧合成源
+  被 stop；n1=20（%）时喷气播放速率 ≈0.947（旧 ×100 口径会顶到 1.44）。
+- H3（phase 3 项）：小油门滑行 10 s（约 62 m）不置位、不计入；推满起飞
+  推力后只累计起滑段（断言 ≈309 m 而非 371 m）；驻车刹车未松开不置位。
+  口径注：置位信号用发动机输出 out01 ≥ 0.75（updatePhase 能拿到的字段），
+  喷气 spool 滞后会让起滑头几秒少计数十米量级，远小于被修掉的滑行整段
+  计入误差。
+- M8（phase 1 项）：_tdHold 2 秒内 phaseLog 恰补 1 条 touchdown。
+- M9（phase 1 项）：逆风 6 m/s 的着陆滑跑为无风的 0.85 倍且小于无风值。
+- H4（vnav 套件 AP 章节 2 项）：构造「agl 在下滑道上、pos.y 高出 150 m」
+  的状态，AP G/S 误差按 AGL 计算（不猛压低头、判定截获）。
+- M5（v4-systems 3 项）：parkBrake 未定义且移动中禁止开门；发动机运转时
+  开门放行＋警告；发动机关闭时为普通提示。
+
+**浏览器冒烟**（本地 Puppeteer/Chromium + SwiftShader，1280×720，
+A320 停机 VHHH 07L → RJTT）：`pageerror` 0；HUD 导航条显示 ETA 219 min、
+TOD 2839 km；驾驶舱视野跑道完整。截图 `r22-smoke.png`。音频 update 在
+真实浏览器主循环中逐帧运行（采样由本地服务器加载），H1 重建路径未抛错。
+
+**如实标注（核实后未按原描述改）**：
+
+- H4 的另两处（autopilot.js 的 VNAV 交还高度与 ALT 高度保持）经核实比较
+  的是 MSL 高度：ALT 目标在 main.js 按 `elevM + pos.y`（MSL）捕获、HUD
+  亦按 MSL 显示，VNAV 的巡航/目标高度同为计划高度层口径——改用 AGL 会
+  让高度保持变成地形跟随、交还点错位，故只改 G/S 一处，未动这两处。
+- L3 附带的 `_thrInt` 接通归零未做：AP 接通路径分散在 main.js 多处按钮
+  处理（且 SPD ± 调整也会写 `ap.on = true`，并非接通事件），在调整时归零
+  积分会造成每次调速油门塌陷；在 stepAutopilot 内无可靠的「刚接通」边沿
+  可用。本批未动，留待有单一接通入口时再议。
+- 安卓真机、竖屏小宽布局未验（与 r20/r21 同）；浏览器内未实飞 G/S 进近
+  全程，H4 证据来自 Node 侧 AP 单元测试。
