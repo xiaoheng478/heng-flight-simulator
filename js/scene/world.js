@@ -245,7 +245,13 @@ export function createWorld(THREEref, { airport, runway, weather, timeId, qualit
     sun.shadow.bias = -0.0005;
   }
   scene.add(sun);
-  scene.add(new THREE.AmbientLight(0xffffff, skyConf.amb * 0.4));
+  // V6.0 光照分工：DirectionalLight 主光 + HemisphereLight 天空/地面反射补光
+  //（skyConf.hemi 参数此前定义了却从未使用，场景只靠一盏被压低的环境光，
+  // 是驾驶舱内外"一片平灰"的原因之一）；环境光只留少量底噪，避免把
+  // 材质层次重新抹平。
+  const hemi = new THREE.HemisphereLight(skyConf.sky ?? 0x87b5d9, 0x53614d, (skyConf.hemi ?? 0.5) * 0.85);
+  scene.add(hemi);
+  scene.add(new THREE.AmbientLight(0xffffff, skyConf.amb * 0.25));
 
   // ---------- 地面与海面（机场组坐标系：海岸机场 +X 侧 700 米外为海） ----------
   const gtex = groundTexture(airport.terrain);
