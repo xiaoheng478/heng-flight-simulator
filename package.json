@@ -1,6 +1,6 @@
 {
   "name": "heng-flight-simulator",
-  "version": "5.3.1",
+  "version": "5.3.2",
   "private": true,
   "type": "module",
   "description": "HENG FLIGHT SIMULATOR — 移动端优先的浏览器飞行模拟器（零构建静态站点 + Node 单元测试）",

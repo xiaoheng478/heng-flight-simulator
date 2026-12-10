@@ -208,8 +208,11 @@ export function createAudio() {
     const running = d.engineRunning ? 1 : 0;
     // d.n1 的单位就是百分比（fdm 由 engine.n1Pct 直传，如 104 表示 104%），
     // 直接按百分比用；下方 n1/95、n1/98 的归一本来就是按百分比尺度写的。
-    // 活塞机 n1 恒为 0，此时回落到 d.rpm（回退分支保持不变）。（r22 修复 M4）
-    const n1 = Math.max(0, Math.min(110, (d.n1 || 0) || (d.rpm || 0)));
+    // 活塞机 n1 恒为 0，改按转速比折算百分比：旧回退把原始 RPM（约 2400）
+    // 直接当百分比钳到 110，C172 发动机声永远满负荷（r23 修复 M4 残留）。
+    const n1 = Math.max(0, Math.min(110, isJet
+      ? ((d.n1 || 0) || (d.rpm || 0))
+      : ((d.rpm || 0) / (ac.maxRpm || 2700)) * 100));
     const spool = running * (0.2 + 0.8 * Math.min(1, n1 / 95));
     const se = spatial ? 1 : 0.82;                 // 驾驶舱内更近
     if (engineNode) {

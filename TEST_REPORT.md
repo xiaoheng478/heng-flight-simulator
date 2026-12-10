@@ -574,3 +574,45 @@ TOD 2839 km；驾驶舱视野跑道完整。截图 `r22-smoke.png`。音频 upda
   可用。本批未动，留待有单一接通入口时再议。
 - 安卓真机、竖屏小宽布局未验（与 r20/r21 同）；浏览器内未实飞 G/S 进近
   全程，H4 证据来自 Node 侧 AP 单元测试。
+
+---
+
+## V5.3.2 r23 验证（2026-12-10，Claude 续审新发现批修）
+
+**自动测试**：`bash ci.sh` 全量 **266 项全过、0 失败**（r22 基线 253 ＋
+新增 13）。新增/变更的针对性测试：
+
+- N1（vnav 套件 route 章节）：RJTT 34L（跑道航向 337°）出发的计划，
+  `plan.hdg` 正确存入；飞机沿航段方向退到航路点后方 10 km 时，
+  `brgToNext` 等于本地方位＋337 的真方位，且与 `localToWorld` 手算
+  真方位一致；10 km 外未越过时不切换航路点。
+- N18（同章节）：侧偏 9 km、已飞越航路点 5 km（距点约 10.3 km，
+  超出 8 km 半径）→ 索引前进；同样侧偏但尚未飞到 → 索引不变。
+- N8（同章节）：C172 未传巡航高度 → plan.cruiseAltFt = 9000；
+  A320 未传 → 35000。
+- M4 残留（audio 套件新增 1 项）：活塞半转速（1350/2700）时播放速率
+  ≈0.975（中段）；旧口径会顶到 1.25。
+- N3（physics 套件）：机腹接地 140 kt、下沉率 1.5 → hard（非 crash）；
+  下沉率 4.0 → crash。原有断言「非轮胎高速触地判为坠毁」编码的是旧
+  规则，已按新规则更新。fdm 侧 hard → st.damaged、gearUpLanding 旗标
+  与 scoring 的 −30/−15 经代码核对本已连通。
+- N4（v4-systems 新增 2 项）：低画质 far = 16000；无 DOM 环境调用
+  qualityParams 三个分支均不抛错。
+- N12（scene-lint 新增 1 项）：instruments.js 中 `.roundRect(` 只允许
+  出现在 rr 助手内（恰 1 处）且带 typeof 守卫。
+- N15：行为不变（接触点几何由 physics 套件既有断言覆盖），无新增
+  断言；缓存按机型对象 WeakMap 键控，机型数据不变则结果不变。
+
+**浏览器冒烟**（本地 Puppeteer/Chromium + SwiftShader，1280×720，
+A320 停机 VHHH 07L → RJTT）：`pageerror` 0；HUD 导航条显示下一航点
+LAMEN 69 km、剩余 3048.4 km、ETA 219 min、TOD 2839 km；驾驶舱视野
+跑道完整、仪表盘正常渲染（N12 的 rr 路径在真实 Chromium 中走
+roundRect 分支）。截图 `r23-smoke.png`。
+
+**如实标注**：
+
+- N1 的飞行证据来自 Node 侧 route 单元测试与既有 LNAV 闭环测试
+  （v4-systems [5]，本批后仍通过）；浏览器内未实飞 LNAV 全程。
+- 安卓真机、竖屏小宽布局未验（与 r20/r21/r22 同）；rr() 的 rect 回退
+  分支只在无 roundRect 的环境触发，本地 Chromium 具备 roundRect，
+  该分支未在真实旧 WebView 上验证。

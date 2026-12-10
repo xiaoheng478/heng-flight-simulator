@@ -67,7 +67,10 @@ export function cgFor(ac, pax, cargoKg) {
 const FIX_NAMES = ['LAMEN', 'DUMOL', 'KABAM', 'SEPOT', 'TULIP', 'VEGAS', 'NOMAD', 'PISTA', 'ROKET', 'SUMOU', 'TANGA', 'UBERA', 'WALIS', 'YAKOU', 'ZELDA', 'BOKSU', 'CHATO', 'DINGO', 'ELFIN', 'FUKOU'];
 
 // 建立航班计划。depRwy/destRwy 为跑道对象；返回 plan（fdm 与 UI 共用）
-export function buildPlan({ depAp, depRwy, destAp, destRwy, aircraft, cruiseAltFt = 35000, fuelKg = 0, pax = 0, cargoKg = 0 }) {
+export function buildPlan({ depAp, depRwy, destAp, destRwy, aircraft, cruiseAltFt, fuelKg = 0, pax = 0, cargoKg = 0 }) {
+  // 未指定巡航高度时按机型取计划巡航高度：旧默认 35000 对所有机型，
+  // C172 升限约 14000 ft 根本上不去（r23 N8）
+  if (cruiseAltFt == null) cruiseAltFt = aircraft.planCruiseFt ?? 35000;
   const distanceKm = haversineKm(depAp.lat, depAp.lon, destAp.lat, destAp.lon);
   const bearingDeg = initialBearingDeg(depAp.lat, depAp.lon, destAp.lat, destAp.lon);
   const hdg = depRwy.headingDeg;
@@ -112,6 +115,7 @@ export function buildPlan({ depAp, depRwy, destAp, destRwy, aircraft, cruiseAltF
   return {
     depIcao: depAp.icao, destIcao: destAp.icao,
     depAp, destAp, destRwy,
+    hdg,   // 出发跑道航向：本地系方位 + hdg = 真方位（updateNav 换算用，r23 N1）
     distanceKm: Math.round(distanceKm * 10) / 10,
     bearingDeg: Math.round(bearingDeg),
     cruiseAltFt, waypoints, destLocal,
@@ -126,12 +130,18 @@ export function updateNav(st) {
   if (!plan) { st.nav = null; return; }
   if (st._wptIdx === undefined) st._wptIdx = 1;
   const wps = plan.waypoints;
-  // 航路点切换：进入 8 km（或已越过且距离增大）切到下一点
+  // 航路点切换：进入 8 km，或已越过目标点（目标落在航段方向后方）切到下一点
   while (st._wptIdx < wps.length - 1) {
     const w = wps[st._wptIdx];
     const d = Math.hypot(st.pos.x - w.local.x, st.pos.z - w.local.z);
-    if (d < 8000) st._wptIdx++;
-    else break;
+    if (d < 8000) { st._wptIdx++; continue; }
+    // 已越过判定（r23 N18）：(目标点−位置)·航段方向 < 0 表示目标已在身后；
+    // 侧偏超过 8 km 时光靠半径永远切不过去，LNAV 会一直追一个错过的点
+    const prev = wps[st._wptIdx - 1];
+    const behind = (w.local.x - st.pos.x) * (w.local.x - prev.local.x)
+      + (w.local.z - st.pos.z) * (w.local.z - prev.local.z) < 0;
+    if (behind) { st._wptIdx++; continue; }
+    break;
   }
   const next = wps[st._wptIdx] || wps[wps.length - 1];
   const distNextM = Math.hypot(st.pos.x - next.local.x, st.pos.z - next.local.z);
@@ -142,8 +152,11 @@ export function updateNav(st) {
   const gsKt = st.derived.gsKt || 0;
   // 地面/低速时按巡航速度估算 ETA：旧代码用 15 m/s 下限除，停机时 VHHH→RJTT 会显示 3387 分钟
   const spdMs = gsKt >= 50 ? gsKt * 0.514444 : (st.ac?.cruiseKt || 120) * 0.514444;
-  // 目标航向（本地系）：航向角 = atan2(dx, -dz)
-  const brgToNext = (Math.atan2(next.local.x - st.pos.x, -(next.local.z - st.pos.z)) / D2R + 360) % 360;
+  // 目标航向：atan2 给出的是本地系方位（0° = 出发跑道方向），必须加回跑道
+  // 航向才是真方位——AP 的 LNAV 拿它与 st.heading（绝对航向）直接比较，
+  // 旧代码不换算，非 360° 跑道出发时 LNAV 恒偏一个跑道航向（r23 N1）
+  const brgLocal = (Math.atan2(next.local.x - st.pos.x, -(next.local.z - st.pos.z)) / D2R + 360) % 360;
+  const brgToNext = (brgLocal + (plan.hdg || 0)) % 360;
   const destDistM = Math.hypot(st.pos.x - plan.destLocal.x, st.pos.z - plan.destLocal.z);
   st.nav = {
     nextName: next.name,

@@ -56,5 +56,14 @@ for (const f of files) {
 if (!seen) bad('没有找到任何 setMatrixAt 调用（文件结构可能变了，请检查本测试是否失效）');
 else ok(`检查了 ${seen} 处 setMatrixAt 调用`);
 
+console.log('[3] instruments.js 的 roundRect 只能出现在 rr 守卫内（r23 N12）');
+{
+  const src = readFileSync(join(ROOT, 'js/ui/instruments.js'), 'utf8');
+  const calls = [...src.matchAll(/\.roundRect\s*\(/g)].length;
+  if (calls === 1 && src.includes('function rr(') && src.includes("typeof g.roundRect === 'function'"))
+    ok('instruments.js 仅 rr 助手内一处 roundRect 且带 typeof 守卫');
+  else bad(`instruments.js 出现 ${calls} 处 .roundRect(，应只剩 rr 助手内 1 处`);
+}
+
 console.log(`结果：${checks - fails} 通过，${fails} 失败`);
 process.exit(fails ? 1 : 0);

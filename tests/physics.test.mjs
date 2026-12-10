@@ -144,8 +144,10 @@ console.log('[7] 地面接触几何：机头/机尾/机腹不穿地');
   check('4.5 m/s 接地判为重着陆', hard.level === 'hard');
   const crash = impactLevel(9, 120, true, 0);
   check('9 m/s 接地判为坠毁', crash.level === 'crash');
-  const bellyImp = impactLevel(1.0, 140, false, 0);
-  check('非轮胎高速触地判为坠毁', bellyImp.level === 'crash');
+  const bellyImp = impactLevel(1.5, 140, false, 0);
+  check('机腹着陆 140 kt、下沉率 1.5 → 重着陆非坠毁（r23 N3）', bellyImp.level === 'hard', bellyImp.level);
+  const bellyCrash = impactLevel(4.0, 140, false, 0);
+  check('机腹接地、下沉率 4.0 → 坠毁（r23 N3）', bellyCrash.level === 'crash', bellyCrash.level);
 }
 
 console.log('[8] 地面滑跑时机头不会扎进跑道（真实模拟验证）');

@@ -12,7 +12,15 @@ const D2R = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 // 每个机型的接触点（单位：米）。gear=true 的点在起落架放下时有效。
+// 按机型缓存（r23 N15）：接触点只取决于机型数据，旧实现每次呼叫新建
+// 阵列与对象，而 lowestContact/groundContact 在物理步里高频呼叫。
+const _pointsCache = new WeakMap();
 function pointsFor(ac) {
+  let pts = _pointsCache.get(ac);
+  if (!pts) { pts = buildPoints(ac); _pointsCache.set(ac, pts); }
+  return pts;
+}
+function buildPoints(ac) {
   const L = ac.lengthM || 30, S = ac.wingSpanM || 30;
   const gh = ac.gearHeightM || 3.4;            // 轮线到机身中心线的近似高度
   const halfL = L / 2;
@@ -99,9 +107,11 @@ export function groundPitchLimits(ac, gearPos) {
 export function impactLevel(vsMs, gsKt, isWheel, rollDeg) {
   const sink = Math.abs(vsMs);
   if (!isWheel) {
-    // 非轮胎接地：机腹/机尾/翼尖/发动机擦地
-    if (sink > 3.0 || gsKt > 80) return { level: 'crash', reason: '机体非起落架部位触地' };
-    return { level: 'hard', reason: '机体擦地' };
+    // 非轮胎接地：只有下沉率过大才判坠毁。旧规则 gsKt > 80 也判 crash，
+    // 让任何正常速度的机腹着陆必坠毁，scoring 的「未放起落架着陆 −30」
+    // 永远走不到（r23 N3）；低沉率高速接地是机腹滑行，判损伤（hard）。
+    if (sink > 3.0) return { level: 'crash', reason: '机体非起落架部位重撞地面' };
+    return { level: 'hard', reason: gsKt > 120 ? '机腹高速滑行' : '机体擦地' };
   }
   if (sink > 6.5) return { level: 'crash', reason: `接地垂直速度过大（${sink.toFixed(1)} m/s）` };
   if (sink > 3.2) return { level: 'hard', reason: `重着陆（下降率 ${sink.toFixed(1)} m/s）` };

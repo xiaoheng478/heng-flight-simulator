@@ -1,3 +1,42 @@
+## V5.3.2 · 2026-12-10（build 2026-12-10 r23，Claude 续审新发现批修）
+
+本版修复 Claude 续审（补传 route/ground/settings/instruments 等模块后）
+提出的新发现中、经主代理对着代码逐项查证属实的一批。均为最小改动；
+N2（VNAV 终点设计）经裁定非 bug 未动，world.js、驾驶舱眼位、VNAV
+公式与 AP 优先级一概未动。
+
+1. 【N1・高】`js/sim/route.js`：LNAV 航向坐标系错误。`updateNav` 输出的
+   `brgToNext` 是本地系方位（0° = 出发跑道方向，fdm 注释亦明言 pos 按
+   跑道局部系积分、heading 是绝对航向），AP LNAV 却直接拿它与
+   `st.heading` 比较——非 360° 跑道出发时恒偏一个跑道航向。`buildPlan`
+   现在把出发跑道航向存入 `plan.hdg`，`updateNav` 输出时换算真方位
+   `brgTrue = (brgLocal + plan.hdg) % 360`。
+2. 【M4 残留】`js/audio.js`：活塞机分支旧回退把原始 RPM（约 2400）直接
+   当百分比钳到 110，C172 发动机声永远满负荷。改为按转速比折算：
+   `(d.rpm / (ac.maxRpm || 2700)) × 100` 再钳 110；喷气分支不动。
+3. 【N3】`js/sim/ground.js`：非轮胎接地旧规则 `gsKt > 80` 也判 crash，
+   令任何正常速度的机腹着陆必坠毁、scoring 的「未放起落架着陆 −30」
+   永远走不到。改为只有下沉率 > 3.0 m/s 才判 crash；否则 hard（损伤），
+   理由按速度分「机腹高速滑行」（>120 kt）／「机体擦地」。fdm 侧 hard →
+   damaged、gearUpLanding 旗标与 scoring −30/−15 本已连通，无需改动。
+4. 【N4】`js/settings.js`：低画质 far 9000 小于地形山体范围（约
+   14.5 km），山会随距离闪现，改 16000；`qualityParams` 的 window 引用
+   加 typeof 守卫，无 DOM 环境调用不再抛错。
+5. 【N8】`js/sim/route.js` + `js/data/aircraft.js`：`buildPlan` 巡航高度
+   旧默认 35000 对所有机型，C172（升限约 14000 ft）根本上不去。机型
+   数据加 `planCruiseFt`（c172: 9000、a320: 35000、b738: 35000），
+   未传 cruiseAltFt 时按机型取默认。
+6. 【N18】`js/sim/route.js`：航路点切换补「已越过」判定——目标点落在
+   航段方向后方（(目标−位置)·航段方向 < 0）时也前进。旧代码只有 8 km
+   半径（注释却写着「或已越过」），侧偏 9 km 飞越航路点永远不切换，
+   LNAV 会一直追一个错过的点。
+7. 【N12】`js/ui/instruments.js`：两处 `g.roundRect` 加守卫助手 `rr()`。
+   旧 WebView 没有 roundRect 时每帧抛错、整个仪表盘空白；缺失时退回
+   直角 rect。
+8. 【N15】`js/sim/ground.js`：`pointsFor` 按机型 WeakMap 缓存。接触点
+   只取决于机型数据，旧实现每次呼叫新建阵列与对象，而它被物理步
+   高频呼叫；行为不变。
+
 ## V5.3.1 · 2026-12-10（build 2026-12-10 r22，Claude 审查 P0 批修）
 
 本版集中修复一批经逐项查证属实的问题（来源：Claude 全项目代码审查意见，

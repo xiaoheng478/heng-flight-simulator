@@ -90,5 +90,20 @@ report('部分 N1 播放速率按百分比计算（≈0.947，未顶满）',
   typeof lastRate === 'number' && Math.abs(lastRate - 0.9465) < 0.02 && lastRate < 1.2,
   `rate=${lastRate}`);
 
+console.log('[2] 活塞机转速折算（M4 残留）：半转速播放速率不顶格');
+const audio2 = createAudio();
+audio2.start();
+const ctx2 = FakeAC.instance;
+const acP = { engineKind: 'piston', maxRpm: 2700 };
+const dP = { ...d, n1: 0, rpm: 1350 };   // 半转速：1350 / 2700 = 50%
+audio2.update(acP, dP);
+const rates2 = ctx2.sources.flatMap(s => s.playbackRate.calls);
+const lastRate2 = rates2[rates2.length - 1];
+// n1 等效 = 50 → 活塞速率 = 0.70 + 0.55×(50/100) = 0.975；
+// 旧代码把原始 RPM 1350 钳到 110，速率会顶到 0.70+0.55 = 1.25
+report('活塞半转速播放速率 ≈0.975（中段，未顶格）',
+  typeof lastRate2 === 'number' && Math.abs(lastRate2 - 0.975) < 0.02 && lastRate2 < 1.2,
+  `rate=${lastRate2}`);
+
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
 process.exit(fail ? 1 : 0);

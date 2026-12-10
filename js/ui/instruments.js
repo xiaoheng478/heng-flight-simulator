@@ -12,12 +12,20 @@ const LAYOUT = {
 function fmt(v, dflt = 0) { return Number.isFinite(v) ? v : dflt; }
 function fmtInt(v, dflt = 0) { return Math.round(fmt(v, dflt)); }
 
+// 圆角矩形路径：旧 WebView（pre-2022 Safari / 旧安卓）没有 roundRect，
+// 直接调用会每帧抛错令整个仪表盘空白；缺失时退回直角 rect（r23 N12）
+function rr(g, x, y, w, h, r) {
+  g.beginPath();
+  if (typeof g.roundRect === 'function') g.roundRect(x, y, w, h, r);
+  else g.rect(x, y, w, h);
+}
+
 export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
   const g = cv.getContext('2d');
   const W = cv.width, H = cv.height;
   g.clearRect(0, 0, W, H);
   g.fillStyle = 'rgba(9,13,19,0.94)';
-  g.beginPath(); g.roundRect(0, 0, W, H, 14); g.fill();
+  rr(g, 0, 0, W, H, 14); g.fill();
 
   const metric = units === 'metric';
   const cy = H / 2, R = LAYOUT.R, xs = LAYOUT.cx;
@@ -66,7 +74,7 @@ export function drawInstruments(cv, d, ac, ctl, gearWarn, units = 'imperial') {
   const rx = LAYOUT.panelX, bw = LAYOUT.panelW;
   // 独立底板 + 左侧分隔线：与 5 个圆表在视觉上分开，任何分辨率下都清楚是两块区域
   g.fillStyle = 'rgba(6,10,15,0.55)';
-  g.beginPath(); g.roundRect(rx - 18, 8, bw + 30, H - 16, 10); g.fill();
+  rr(g, rx - 18, 8, bw + 30, H - 16, 10); g.fill();
   g.strokeStyle = 'rgba(90,130,170,0.45)'; g.lineWidth = 1;
   g.beginPath(); g.moveTo(rx - 18, 8); g.lineTo(rx - 18, H - 8); g.stroke();
   const rows = [

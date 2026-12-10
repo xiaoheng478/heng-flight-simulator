@@ -6,6 +6,7 @@ import { getAircraft } from '../js/data/aircraft.js';
 import { getAirport, AIRPORTS } from '../js/data/airports.js';
 import { getWeather } from '../js/sim/weather.js';
 import { haversineKm, initialBearingDeg, buildPlan } from '../js/sim/route.js';
+import { qualityParams } from '../js/settings.js';
 import { createAutopilot, stepAutopilot } from '../js/sim/autopilot.js';
 import { createDoor, requestDoor, DOOR_STATE } from '../js/sim/door.js';
 
@@ -221,6 +222,15 @@ console.log('[8] 客舱门（r22 M5）');
   const parkedOff = { onGround: true, parkBrake: true, derived: { gsKt: 0, engineRunning: false } };
   const r3 = requestDoor(d3, true, parkedOff);
   check('发动机关闭时开门为普通提示', r3.ok === true && !r3.msg.includes('发动机运转中'), r3.msg);
+}
+
+// ---------- 9. 画质参数（r23 N4） ----------
+console.log('[9] 画质参数（r23 N4）');
+{
+  check('低画质 far = 16000（覆盖地形山体约 14.5 km，不再闪现）', qualityParams('low').far === 16000, `${qualityParams('low').far}`);
+  let threw = false;
+  try { qualityParams('high'); qualityParams('medium'); qualityParams('low'); } catch { threw = true; }
+  check('无 DOM 环境（Node）调用 qualityParams 不抛错', !threw);
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

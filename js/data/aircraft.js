@@ -42,6 +42,7 @@ export const AIRCRAFT = [
     vfeByStep: [0, 110, 85, 85], // 各襟翼档位最大速度（0 = 不限，用 VNE）
     landingRollM: 200,     // 着陆滑跑距离量级（POH，短跑道刹车）
     cruiseKt: 122,
+    planCruiseFt: 9000,    // 计划巡航高度默认（C172 升限约 14000 ft，r23 N8）
     vneKt: 163,
     vrefKt: 61,            // 进近参考速度（短五边 55-65kt）
     maxThrustN: 3400,      // 静推力近似（180hp 螺旋桨）
@@ -101,6 +102,7 @@ export const AIRCRAFT = [
     vfeByStep: [0, 230, 200, 185, 177],       // CONF 1/2/3/FULL 的 VFE
     landingRollM: 1300,                        // 自动刹车中等量级
     cruiseKt: 450,
+    planCruiseFt: 35000,   // 计划巡航高度默认（r23 N8）
     cruiseNote: '450 kt TAS（约 M0.78，巡航高度 35,000 ft 的真空速；海平面表速远低于此）',
     vneKt: 350,            // VMO 350 kt（表速）
     vrefKt: 140,           // CONF FULL 参考
@@ -160,6 +162,7 @@ export const AIRCRAFT = [
     vfeByStep: [0, 250, 250, 200, 175, 162],  // Flap 1/5/15/30/40（FCOM 公开限制值）
     landingRollM: 1400,
     cruiseKt: 450,
+    planCruiseFt: 35000,   // 计划巡航高度默认（r23 N8）
     vneKt: 340,            // VMO 近似（低空）
     vrefKt: 142,           // Flap 30 参考
     fuelBurnKgPerHFull: 11800, // 双发全推力量级；巡航约 2,500-3,200 kg/h 由油门曲线决定

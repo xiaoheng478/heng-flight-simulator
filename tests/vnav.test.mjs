@@ -2,7 +2,7 @@
 // route 集成（st.vnav）+ 自动驾驶 VNAV 导引优先级
 // 运行：node tests/vnav.test.mjs
 import { calculateVNAV } from '../js/sim/vnav.js';
-import { buildPlan, updateNav } from '../js/sim/route.js';
+import { buildPlan, updateNav, localToWorld } from '../js/sim/route.js';
 import { createAutopilot, stepAutopilot } from '../js/sim/autopilot.js';
 import { createFlight } from '../js/sim/fdm.js';
 import { getAircraft } from '../js/data/aircraft.js';
@@ -150,6 +150,56 @@ console.log('[6] AP G/S 高度基准');
   const ctlG = ctl0(); stepAutopilot(apG, mkGs(), ctlG, 1 / 60);
   check('G/S 误差按 AGL 计算：在下滑道上不猛压低头', ctlG.elevator > 0.3, `elevator=${ctlG.elevator}`);
   check('G/S 在 AGL 口径下判定截获', apG.gsCaptured === true);
+}
+
+// ---------- 7. route r23 修复：N1 真方位 / N8 巡航默认 / N18 越过切换 ----------
+console.log('[7] route r23（N1/N8/N18）');
+{
+  const ac = getAircraft('a320');
+  const hk = getAirport('vhhh'), rj = getAirport('rjtt');
+  // N1：RJTT 34L 跑道航向 337°。飞机位于下一航路点本地系正后方 10 km
+  // （本地方位恰为 0°），brgToNext 必须是真方位 337，而非本地 0
+  const plan = buildPlan({ depAp: rj, depRwy: rj.runways[0], destAp: hk, destRwy: hk.runways[0], aircraft: ac, cruiseAltFt: 37000, fuelKg: 12000, pax: 150, cargoKg: 2000 });
+  check('plan.hdg 存入出发跑道航向（337）', plan.hdg === 337, `${plan.hdg}`);
+  // 飞机沿航段方向退到航路点后方 10 km：本地方位 = 航段方向的本地方位，
+  // 真方位应为本地方位 + 337（旧代码直接输出本地方位，差一个跑道航向）
+  const w0 = plan.waypoints[0], w1 = plan.waypoints[1];
+  const leg1Len = Math.hypot(w1.local.x - w0.local.x, w1.local.z - w0.local.z);
+  const u1x = (w1.local.x - w0.local.x) / leg1Len, u1z = (w1.local.z - w0.local.z) / leg1Len;
+  const st = { plan, pos: { x: w1.local.x - u1x * 10000, z: w1.local.z - u1z * 10000 }, derived: { gsKt: 450 }, ac, _wptIdx: 1 };
+  updateNav(st);
+  const brgLocalExp = (Math.atan2(u1x, -u1z) / (Math.PI / 180) + 360) % 360;
+  const brgTrueExp = Math.round((brgLocalExp + 337) % 360);
+  check('brgToNext = 本地方位 + 跑道航向（真方位）', st.nav.brgToNext === brgTrueExp, `${st.nav.brgToNext} vs ${brgTrueExp}`);
+  const dW = localToWorld(w1.local.x - st.pos.x, w1.local.z - st.pos.z, plan.hdg);
+  const expect = Math.round((Math.atan2(dW.x, -dW.z) / (Math.PI / 180) + 360) % 360);
+  check('brgToNext 与 localToWorld 手算真方位一致', st.nav.brgToNext === expect, `${st.nav.brgToNext} vs ${expect}`);
+  check('10 km 外未越过时不切换航路点', st._wptIdx === 1, `${st._wptIdx}`);
+
+  // N18：侧偏 9 km 飞越航路点（距点约 10.3 km > 8 km 半径）必须靠
+  // 「已越过」判定切换；同样侧偏但尚未飞到时不切换
+  const plan2 = buildPlan({ depAp: hk, depRwy: hk.runways[0], destAp: rj, destRwy: rj.runways[0], aircraft: ac, cruiseAltFt: 37000, fuelKg: 12000, pax: 150, cargoKg: 2000 });
+  const a = plan2.waypoints[0], b = plan2.waypoints[1];
+  const legLen = Math.hypot(b.local.x - a.local.x, b.local.z - a.local.z);
+  const ux = (b.local.x - a.local.x) / legLen, uz = (b.local.z - a.local.z) / legLen;
+  const px = -uz, pz = ux;
+  const mkSt = (along) => ({
+    plan: plan2, ac, derived: { gsKt: 450 }, _wptIdx: 1,
+    pos: { x: b.local.x + ux * along + px * 9000, z: b.local.z + uz * along + pz * 9000 },
+  });
+  const stPast = mkSt(5000);
+  updateNav(stPast);
+  check('侧偏 9 km 已飞越 → 航路点索引前进', stPast._wptIdx === 2, `idx=${stPast._wptIdx}`);
+  const stBefore = mkSt(-5000);
+  updateNav(stBefore);
+  check('侧偏 9 km 未飞到 → 航路点索引不变', stBefore._wptIdx === 1, `idx=${stBefore._wptIdx}`);
+
+  // N8：未传 cruiseAltFt 时按机型 planCruiseFt 取默认
+  const c172 = getAircraft('c172');
+  const planC = buildPlan({ depAp: hk, depRwy: hk.runways[0], destAp: rj, destRwy: rj.runways[0], aircraft: c172, fuelKg: 100, pax: 2, cargoKg: 20 });
+  check('C172 未传巡航高度 → 9000 ft（planCruiseFt）', planC.cruiseAltFt === 9000, `${planC.cruiseAltFt}`);
+  const planJ = buildPlan({ depAp: hk, depRwy: hk.runways[0], destAp: rj, destRwy: rj.runways[0], aircraft: ac, fuelKg: 12000, pax: 150, cargoKg: 2000 });
+  check('A320 未传巡航高度 → 35000 ft（planCruiseFt）', planJ.cruiseAltFt === 35000, `${planJ.cruiseAltFt}`);
 }
 
 console.log(`\nVNAV 测试：${pass} 通过 / ${fail} 失败`);

@@ -71,10 +71,13 @@ export function saveSettings(s) {
 }
 
 // 画质 → 实际渲染参数（真实生效，非仅改文字）
+// window 引用加 typeof 守卫：无 DOM 环境（Node 测试）调用不抛错（r23 N4）
+const dpr = () => (typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1);
 export function qualityParams(q) {
-  if (q === 'low') return { pixelRatio: 1, shadows: false, groundDetail: 0.5, far: 9000 };
-  if (q === 'high') return { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.75), shadows: true, groundDetail: 1.5, far: 30000 };
-  return { pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true, groundDetail: 1, far: 18000 };
+  // 低画质 far 16000：地形山体范围约 14.5 km，旧值 9000 会让山闪现（r23 N4）
+  if (q === 'low') return { pixelRatio: 1, shadows: false, groundDetail: 0.5, far: 16000 };
+  if (q === 'high') return { pixelRatio: Math.min(dpr(), 1.75), shadows: true, groundDetail: 1.5, far: 30000 };
+  return { pixelRatio: Math.min(dpr(), 1.25), shadows: true, groundDetail: 1, far: 18000 };
 }
 
 export { DEFAULTS, VERSION };
