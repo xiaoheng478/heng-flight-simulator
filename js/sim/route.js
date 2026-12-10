@@ -7,6 +7,8 @@
 // 世界系 x=东、z=南。本地↔世界换算与 fdm 的渲染变换互逆。
 // =====================================================================
 
+import { calculateVNAV } from './vnav.js';
+
 const R_EARTH_KM = 6371;
 const D2R = Math.PI / 180;
 
@@ -151,5 +153,46 @@ export function updateNav(st) {
     brgToNext: Math.round(brgToNext),
     destDistKm: Math.round(destDistM / 100) / 10,
     wptIdx: st._wptIdx, wptCount: wps.length,
+  };
+  updateVNAV(st, remainM, gsKt);
+}
+
+// VNAV 目标高度：目的地进近高度 3000 ft（项目约定，机场/航路数据无现成字段）
+const VNAV_TARGET_ALT_FT = 3000;
+
+// VNAV 下降剖面（V5.3）：以计划巡航高度为下降起始高度、剩余航路距离与地速
+// 喂 js/sim/vnav.js 的 3° 剖面计算，结果写入 st.vnav 供 HUD 显示与 AP 导引。
+// 地面/低速时地速按巡航速度估算（与 ETA 同口径），AP 导引另行要求真实地速。
+function updateVNAV(st, remainM, gsKt) {
+  st.vnav = null;
+  const cruiseAltFt = st.plan.cruiseAltFt || 0;
+  if (!(cruiseAltFt > VNAV_TARGET_ALT_FT + 500)) return;
+  const spdKt = gsKt >= 50 ? gsKt : (st.ac?.cruiseKt || 120);
+  let r;
+  try {
+    r = calculateVNAV({
+      cruiseAltitudeFt: cruiseAltFt,
+      targetAltitudeFt: VNAV_TARGET_ALT_FT,
+      distanceToDestinationNm: remainM / 1852,
+      groundSpeedKt: spdKt,
+      maxDescentRateFpm: 3000,
+      waypoints: [],
+    });
+  } catch { return; }
+  const p = r.descentProfile;
+  st.vnav = {
+    todDistNm: p.todDistanceBeforeDestinationNm,
+    distToTodNm: p.distanceToTODFromCurrentNm,
+    cmdVsFpm: p.commandedVerticalSpeedFpm,
+    reqRateFpm: p.requiredDescentRateFpm,
+    phase: p.flightPhase,
+    targetAltFt: VNAV_TARGET_ALT_FT,
+    // 导引有效性：模块 feasibility.overall 含「尚未越过 TOD」的
+    // enoughDistance 项，越过 TOD 后恒为 false，不能直接当下降开关；
+    // 这里按「已过 TOD + 下降率可行 + 航路点约束全过」判定。
+    active: p.flightPhase === 'DESCENT' &&
+      r.feasibility.descentRateWithinLimit &&
+      r.waypointConstraints.allPassed,
+    warnings: r.warnings,
   };
 }

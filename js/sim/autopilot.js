@@ -4,6 +4,7 @@
 //   AP 主开关       —— 离地即可接通（不再要求某个高度）；地面时只预位不接管
 //   HDG             —— 航向保持
 //   ALT / VS        —— 高度保持 / 垂直速度
+//   VNAV（V5.3）    —— 过 TOD 后按下降剖面指令垂直速度导引（优先级 G/S > VS > VNAV > ALT）
 //   SPD             —— 速度保持（自动油门 PI）
 //   NAV (LNAV)      —— 跟随航班计划航路点
 //   LOC / G/S / APP —— 航向道截获 / 下滑道跟踪 / 同时进近
@@ -70,8 +71,9 @@ export function stepAutopilot(ap, st, ctl, dt) {
     ctl.aileron = clamp((tgtRoll - st.roll) * 0.055 - (st.rollRate || 0) * 0.004, -0.6, 0.6);
   }
 
-  // ---- 纵向：G/S > VS > ALT ----
+  // ---- 纵向：G/S > VS > VNAV > ALT ----
   let vsTgtMs = null;
+  ap._vnavEngaged = false;
   if (ap.gs || ap.app) {
     const g = runwayGeom(st);
     if (g) {
@@ -83,9 +85,19 @@ export function stepAutopilot(ap, st, ctl, dt) {
       vsTgtMs = clamp(gsMs * GS_TAN + errM * 0.35, -6, 2);
     }
   }
-  if (vsTgtMs === null && (ap.alt || ap.vs)) {
-    if (ap.vs) vsTgtMs = ap.tgtVsFpm * 0.00508;
-    else vsTgtMs = clamp((ap.tgtAltM - (st.ap.elevM + st.pos.y)) * 0.06, -7, 7);
+  if (vsTgtMs === null && ap.vs) vsTgtMs = ap.tgtVsFpm * 0.00508;
+  if (vsTgtMs === null && st.vnav && st.vnav.active && (d.gsKt || 0) >= 50) {
+    // VNAV 下降导引（V5.3）：已过 TOD 且剖面可行时，按 VNAV 指令垂直速度
+    // 下降（钳制在 ±3000 fpm 内）；到达目标进近高度附近交还高度保持，
+    // 避免在目标高度以下继续压低头。飞行员显式 VS 优先于 VNAV。
+    const altFt = (st.ap.elevM + st.pos.y) * 3.28084;
+    if (altFt > st.vnav.targetAltFt + 150) {
+      vsTgtMs = clamp(st.vnav.cmdVsFpm, -3000, 0) * 0.00508;
+      ap._vnavEngaged = true;
+    }
+  }
+  if (vsTgtMs === null && ap.alt) {
+    vsTgtMs = clamp((ap.tgtAltM - (st.ap.elevM + st.pos.y)) * 0.06, -7, 7);
   }
   if (vsTgtMs !== null) {
     const tgtPitch = clamp((vsTgtMs - d.vsMs) * 2.0, -9, 15);
@@ -110,6 +122,7 @@ export function disconnectAutopilot(ap) {
   ap.app = ap.loc = ap.gs = false;
   ap.locCaptured = ap.gsCaptured = false;
   ap.armed = false;
+  ap._vnavEngaged = false;
 }
 
 /** 一行文字摘要（HUD / 抽屉共用） */
@@ -120,6 +133,7 @@ export function apSummary(ap) {
   if (ap.app) p.push('APP');
   else { if (ap.loc) p.push('LOC'); if (ap.gs) p.push('G/S'); }
   if (ap.lnav) p.push('NAV');
+  if (ap._vnavEngaged) p.push('VNAV');
   if (ap.hdg) p.push(`HDG ${String(Math.round(ap.tgtHdgDeg) % 360).padStart(3, '0')}`);
   if (ap.alt) p.push(`ALT ${Math.round(ap.tgtAltM * 3.28084)}`);
   if (ap.vs) p.push(`VS ${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm}`);

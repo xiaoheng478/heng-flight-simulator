@@ -478,3 +478,55 @@ scene-lint 2），静态自检通过。
   C172 眼高 2.03 m 为 GA 量级近似。A320 眼高 4.56 m 为 Airbus ACAP §4-4-0 原值。
 - 仪表台画面占比只做了与真机座舱照片的定性对照，未做逐照片量测。
 - 安卓真机、竖屏小宽布局、飞行中（非停机）视角未验。
+
+## V5.3.0 VNAV 接入验证（build 2026-12-10 r21）
+
+**来源与验证链**：VNAV 模块由 GPT 按任务书生成（vnav.js + vnav.test.js，
+CommonJS），交付前已经豆包工作模式云电脑与本地 Node 双重运行：两次输出
+逐项一致——TOD 106.77 NM、所需下降率 2388 fpm、WP03 预测高度 31659 ft。
+GPT 自测原版 WP03 约束（35000–37000 ft）与其自身剖面预测矛盾（31659 <
+35000），原版自测以断言失败退出（exit 1）；GPT 在交付说明中自行指出该
+错误并给出修正（30000–33000 ft），本版测试采用修正版，5/5 PASS。
+
+**改动**：
+- 新增 `js/sim/vnav.js`：GPT 逻辑按项目 ESM 风格移植（export 函数、
+  文件头注释），公式与常数未改。
+- `js/sim/route.js`：`updateNav` 末尾新增 `updateVNAV`，以计划巡航高度、
+  目标进近高度 3000 ft（项目约定，无现成数据字段）、剩余航路距离、地速
+  喂模块，结果写入 `st.vnav`（含导引有效性 `active` 判定；模块
+  `feasibility.overall` 含「尚未越过 TOD」项、过 TOD 后恒为 false，
+  故不直接用作下降开关，判定式与理由写在代码注释里）。
+- `js/sim/autopilot.js`：纵向优先级 G/S > VS > VNAV > ALT；VNAV 导引
+  要求 AP 接通 + `st.vnav.active` + 真实地速 ≥50 kt + 当前高度高于
+  目标高度 +150 ft，指令 VS 钳制 ±3000 fpm；`apSummary` 增加 VNAV 指示，
+  `disconnectAutopilot` 清除接管标志。
+- `js/main.js`：HUD 导航条在 ETA 后追加 VNAV 段——巡航显示距 TOD 公里数，
+  下降显示指令垂直速度（剖面不可行时标注），无新面板、新样式。
+
+**自动测试**：`bash ci.sh` 全过——8 个套件共 233 项通过、0 失败
+（fdm 34 / straight 19 / phase 24 / physics 47 / v4-systems 34 /
+v3-acceptance 48 / scene-lint 2 / vnav 25）。新增 `tests/vnav.test.mjs`
+覆盖：基准场景全量数值（TOD/下降率/WP03 预测高度）、原版错误约束能被
+检出、输入验证、GS 600 超限标记、route 集成（VHHH→RJTT 出发点
+CRUISE/近目的地 DESCENT 且导引激活）、AP 导引四种优先级/交还情形。
+
+**闭环集成验证**（一次性脚本，未入 ci）：真实 FDM + AP + route 闭环，
+A320 置于 FL370、距 RJTT 约 3% 全程处（已过 TOD），AP ALT 保持 37000：
+VNAV 接管 3599/3600 步，实测垂直速度稳定在 −2391 ~ −2451 fpm，与随地速
+更新的指令值（−2448 fpm）吻合；60 秒下降 3234 ft，未坠毁。该构造场景
+剩余距离不足以在到达前降到 3000 ft，模块如实给出 INSUFFICIENT_DISTANCE
+警告（导引仍按 3° 率执行，与真机「晚下降则到达偏高」的行为一致）。
+
+**浏览器实测**（本地 Puppeteer/Chromium + SwiftShader，1280×720，
+A320 停机 VHHH 07L → RJTT）：`pageerror` 0；HUD 导航条显示
+「剩余 3048.4 km · ETA 219 min · TOD 2839 km」（UI 默认巡航高度 39000 ft
+→ TOD 距目的地 113.1 NM，与显示值自洽）；页脚为 V5.3.0 r21。截图
+`r21-vnav-parked.png`。
+
+**NOT VERIFIED**：
+- 浏览器内真实飞行下降段（起飞→巡航→过 TOD 下降）未在 Puppeteer 里
+  全程飞完；AP 按 VNAV 下降的闭环证据来自 Node 侧真实 FDM 集成脚本
+  （上节），浏览器端仅验到 HUD 显示与 0 错误。
+- 安卓真机、竖屏小宽布局未验（与 r20 同）。
+- VNAV 目标高度 3000 ft 为全机场统一约定值，未按机场标高/进近程序区分；
+  航路点高度约束在现行航路数据下无约束源，约束检查仅模块层有测试覆盖。

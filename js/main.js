@@ -1912,7 +1912,11 @@ function loop(ts) {
       const apTxt = ap && ap.on
         ? `<br><span class="ap-on">AP</span> ${ap.lnav ? 'LNAV ' : ''}${ap.hdg ? `HDG ${String(Math.round(ap.tgtHdgDeg)).padStart(3, '0')} ` : ''}${ap.alt ? `ALT ${Math.round(ap.tgtAltM * 3.28084)} ft ` : ''}${ap.vs ? `VS ${ap.tgtVsFpm > 0 ? '+' : ''}${ap.tgtVsFpm} ` : ''}${ap.spd ? `SPD ${ap.tgtSpdKt} kt` : ''}`
         : '';
-      navEl.innerHTML = `✈ <b>${st.plan.depIcao} → ${st.plan.destIcao}</b> · 下一航点 <b>${st.nav.nextName}</b> ${st.nav.distNextKm} km · 剩余 <b>${st.nav.distRemainKm} km</b> · ETA <b>${st.nav.etaMin} min</b> · 目的地天气 ${st.wx.name}${apTxt}`;
+      const vn = st.vnav;
+      const vnTxt = !vn ? '' : (vn.phase === 'DESCENT'
+        ? ` · VNAV <b>${vn.cmdVsFpm} fpm</b>${vn.active ? '' : '（剖面不可行）'}`
+        : ` · TOD <b>${Math.max(0, Math.round(vn.distToTodNm * 1.852))} km</b>`);
+      navEl.innerHTML = `✈ <b>${st.plan.depIcao} → ${st.plan.destIcao}</b> · 下一航点 <b>${st.nav.nextName}</b> ${st.nav.distNextKm} km · 剩余 <b>${st.nav.distRemainKm} km</b> · ETA <b>${st.nav.etaMin} min</b>${vnTxt} · 目的地天气 ${st.wx.name}${apTxt}`;
       navEl.classList.remove('hidden');
     } else if (flight.ap && flight.ap.on) {
       const ap = flight.ap;
